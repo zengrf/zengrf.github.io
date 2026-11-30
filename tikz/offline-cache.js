@@ -29,7 +29,7 @@ self.TIKZ_CACHE = {
     "inspector.mjs": "sha256-Y/1lTNQkYfe0zN6E9zSb1xfr3+HRYoMl6uwD6GfM2kk=",
     "lib/fflate.mjs": "sha256-jMH2h+AVnpd63ba4XidNvRHmIs8VH0/Le4XUliLqQ+c=",
     "math-labels.mjs": "sha256-iE083sqTtnGJal78Dc5INwjtUcyNNtW3QFcfeOYoSKg=",
-    "offline.js": "sha256-YG32qHI30Vkc75zNRIGPeb7Hdp/FgzKCBctQhST8XIk=",
+    "offline.js": "sha256-jAFryNXRlgnh1ph7gR0mhPB1kqi3IrE8ZM2LUZkKZvg=",
     "plot-axis-marks.mjs": "sha256-lILtYLEysGKGs85YPV/jkpw8NCqvLWowfllLr5pSqRo=",
     "plot-constructions.mjs": "sha256-NcVKh6dLlTKcUesgduAwbJqyVtTPYEhmBJxSISjd/Is=",
     "plot-crossing.mjs": "sha256-I4NtUdGaDs7c0ITZiSLMdT7Mi3yLsNfWEgtkbpmSJFs=",
@@ -87,5 +87,5 @@ self.TIKZ_CACHE = {
     "tex-engine/vfs/lazyfs.js": "sha256-LEi77Nb+2nDBjuKBLGohgjLXdszDOmU6CvBzZ7a5Rko=",
     "tex-engine/worker.js": "sha256-WvSkEJ+b2nQSCYaTqWXNrShji+VFN+ehNEwMpScEgZc="
   },
-  "version": "46705e01be9d9bc7"
+  "version": "d435ec1c8d0bf546"
 };

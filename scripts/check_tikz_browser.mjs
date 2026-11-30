@@ -36,9 +36,15 @@ const mime = {
   '.webp': 'image/webp',
   '.ttf': 'font/ttf',
 };
+let interrupted = 0;
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://localhost');
+    if (url.pathname === '/tikz/plot-fragment.mjs' && interrupted < 2) {
+      interrupted++;
+      response.writeHead(503).end();
+      return;
+    }
     const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '');
     const filename = path.resolve(root, relative, url.pathname.endsWith('/') ? 'index.html' : '');
     if (!filename.startsWith(root) || !['GET', 'HEAD'].includes(request.method)) throw new Error();
@@ -189,6 +195,9 @@ try {
     'blank editor',
     "document.documentElement?.dataset.ready==='true' && !document.querySelector('#empty-state').hidden",
   );
+  await checkPage('recovered offline installation', '!!navigator.serviceWorker.controller');
+  assert.equal(interrupted, 2);
+  console.log('PASS offline installation recovered after interrupted downloads');
   await click('examples');
   await evaluate(
     "Array.from(document.querySelectorAll('dialog[open] button')).find(b=>b.textContent==='Tangent circles').click()",
