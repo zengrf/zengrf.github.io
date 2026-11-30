@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { includeContext, pastedTeX, prepareTeX, tikzPictures, withPlotPackage } from '../tikz/tex-import.mjs';
+import { parseTikz, updateTikz, standalone } from '../tikz/source.mjs';
+import { projectZip, readProject } from '../tikz/documents.mjs';
+import { zipSync, strToU8 } from '../tikz/lib/fflate.mjs';
+const raw = String.raw;
+const first = raw`\begin{tikzpicture}\draw (0,0) circle (1);\end{tikzpicture}`;
+const second = raw`\begin{tikzpicture}\draw[red] (2,0) -- (3,1);\end{tikzpicture}`;
+const source = raw`\documentclass{article}
+\usepackage{tikz}
+\newcommand{\unrelated}{\begin{tikzpicture}\draw(0,0)--(2,2);\end{tikzpicture}}
+% \begin{tikzpicture}
+\begin{document}
+${first}
+\newpage
+${second}
+\end{document}`;
+assert.equal(standalone(source), source);
+assert.equal(tikzPictures(source).length, 2);
+const original = parseTikz(source, [], 1).objects;
+assert.equal(original[0].type, 'line');
+const moved = original.map((o) => ({ ...o, x2: 4 }));
+const next = updateTikz(source, original, moved, 1);
+assert.equal(next, source.replace('(3,1)', '(4,1)'));
+const plus = updateTikz(source, original, [...original, { type: 'point', x: 3, y: 3, id: 'added' }], 1);
+assert.equal(plus.slice(0, source.indexOf(second)), source.slice(0, source.indexOf(second)));
+assert.equal(parseTikz(plus, [], 1).objects.length, 2);
+const nested = raw`% preserve the parent transform
+\begin{tikzpicture}[scale=2]
+  \begin{scope}[rotate=45]
+    \draw (0,0) -- (2,1);
+  \end{scope}
+  \draw (4,0) circle (1);
+\end{tikzpicture}`;
+const scoped = parseTikz(nested, [], 0, 0).objects;
+assert.equal(scoped.length, 1);
+assert.equal(updateTikz(nested, scoped, [{ ...scoped[0], x2: 3 }], 0, 0), nested.replace('(2,1)', '(3,1)'));
+const scopedPlus = updateTikz(nested, scoped, [...scoped, { id: 'point', type: 'point', x: 4, y: 3 }], 0, 0);
+assert.equal(parseTikz(scopedPlus, [], 0, 0).objects.length, 2);
+assert.equal(
+  scopedPlus.slice(scopedPlus.indexOf('\\end{scope}')),
+  nested.slice(nested.indexOf('\\end{scope}')),
+);
+assert.equal(pastedTeX('~~~latex\n' + first + '\n~~~'), first + '\n');
+assert.equal(pastedTeX('% code\n' + first), '% code\n' + first);
+for (const [src, has] of [
+  ['\\draw (0,0)--(1,0);', '\\begin{tikzpicture}'],
+  ['\\begin{scope}\\draw (0,0)--(1,0);\\end{scope}', '\\begin{tikzpicture}'],
+  ['\\addplot {x^2};', '\\begin{axis}'],
+  ['\\begin{semilogyaxis}\\addplot {exp(x)};\\end{semilogyaxis}', '\\begin{tikzpicture}'],
+  ['\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}', '\\(\\displaystyle'],
+  ['\\chemfig{H-O-H}', '\\usepackage{chemfig}'],
+])
+  assert.ok(standalone(src).includes(has), src);
+const snippet = '% example\n\\usetikzlibrary{\ncalc}\n\\draw (0,0)--(1,1);\n\\unknown;';
+const prepared = prepareTeX(snippet);
+assert.equal(prepared.lineMap[prepared.document.split('\n').findIndex((l) => l.includes('\\unknown'))], 5);
+const inputs = {
+  'parts/a.tex': strToU8(raw`% nested include
+\input{parts/trace}`),
+  'parts/trace.tex': strToU8(raw`\addplot {x^2};`),
+  'preamble.tex': strToU8(raw`\usepackage{xcolor}`),
+};
+const inferred = standalone(
+  raw`\input{preamble}
+\input{parts/a}`,
+  inputs,
+);
+assert.ok(inferred.includes(raw`\usepackage{pgfplots}`));
+assert.ok(inferred.includes(raw`\begin{axis}`));
+assert.ok(inferred.indexOf(raw`\input{preamble}`) < inferred.indexOf(raw`\begin{document}`));
+const docInputs = raw`\begin{tikzpicture}\begin{axis}\input{parts/a}\end{axis}\end{tikzpicture}`;
+assert.equal(includeContext(docInputs, inputs, 'parts/trace.tex'), 'inside-axis');
+assert.equal(includeContext(docInputs + raw`\input{parts/a}`, inputs, 'parts/trace.tex'), 'mixed');
+assert.equal(withPlotPackage(withPlotPackage(source)), withPlotPackage(source));
+assert.ok(withPlotPackage(source).includes(raw`\usepackage{pgfplots}`));
+const files = { 'project/main.tex': source, 'project/figure.tex': first, 'project/data/xy.csv': 'x,y\n0,1' };
+const doc = readProject(
+  zipSync(Object.fromEntries(Object.entries(files).map(([name, txt]) => [name, strToU8(txt)]))),
+);
+assert.equal(doc.source, source);
+assert.deepEqual(Object.keys(doc.assets).sort(), ['data/xy.csv', 'figure.tex']);
+doc.pictureIndex = 1;
+doc.pictureData = { 0: parseTikz(source).objects };
+const restored = readProject(projectZip(doc, standalone));
+assert.deepEqual(restored.assets, doc.assets);
+assert.equal(restored.pictureIndex, 1);
+assert.equal(restored.pictureData[0][0].type, 'circle');
+console.log(
+  'PASS TeX snippet inference, diagnostics, multi-picture edits and external project ZIP round trips',
+);

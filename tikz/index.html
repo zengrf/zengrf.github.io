@@ -21,6 +21,7 @@
   </script>
   <link rel="stylesheet" href="../slides/kiwari-starter/lib/fonts.css">
   <link rel="stylesheet" href="./editor.css">
+  <link rel="stylesheet" href="./plot-workspace.css">
   <script defer src="./offline.js"></script>
   <script type="module" src="./app.mjs"></script>
 </head>
@@ -45,6 +46,7 @@
     <symbol id="i-actions" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></symbol>
     <symbol id="i-inspector" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
     <symbol id="i-snap" viewBox="0 0 24 24"><path d="M4 4h5v9a3 3 0 0 0 6 0V4h5v9a8 8 0 0 1-16 0zM4 8h5m6 0h5"/></symbol>
+    <symbol id="i-plot" viewBox="0 0 24 24"><path d="M3 3v17h18M5 16c3 0 2-9 6-9s4 11 10-3"/></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><path d="M8 3v18m8-18v18M3 8h18M3 16h18"/></symbol>
     <symbol id="i-zoom-in" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></symbol>
     <symbol id="i-zoom-out" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
@@ -88,7 +90,7 @@
           <div class="tool-group"><button type="button" class="tool" data-tool="rect" aria-label="Rectangle" title="Rectangle" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-rect"></use></svg><span>Rectangle</span></button>
             <button type="button" class="tool" data-tool="circle" aria-label="Circle" title="Circle" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-circle"></use></svg><span>Circle</span></button>
             <button type="button" class="tool" data-tool="ellipse" aria-label="Ellipse" title="Ellipse" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ellipse"></use></svg><span>Ellipse</span></button></div>
-          <div class="tool-group"><button type="button" class="tool" data-tool="label" aria-label="Math label" title="Math label" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-label"></use></svg><span>Math label</span></button></div>
+          <div class="tool-group"><button type="button" class="tool" data-tool="label" aria-label="Math label" title="Math label" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-label"></use></svg><span>Math label</span></button><button type="button" class="tool" data-action="plot" aria-label="Plot workspace" title="Plot workspace"><svg class="icon" aria-hidden="true"><use href="#i-plot"></use></svg><span>Plot</span></button></div>
         </div>
       </nav>
       <section id="canvas-area" class="drawing-bay" aria-label="Drawing surface">
@@ -97,7 +99,8 @@
           <div class="empty-state" id="empty-state" hidden>
             <p>Start a figure</p>
             <div>
-              <button type="button" data-action="open" class="quiet-action" aria-label="Open .tex" title="Open .tex" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-open"></use></svg><span>Open .tex</span></button><button type="button" data-action="examples" class="quiet-action" aria-label="Examples" title="Examples" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-examples"></use></svg><span>Examples</span></button>
+              <button type="button" data-action="open" class="quiet-action" aria-label="Open .tex" title="Open .tex" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-open"></use></svg><span>Open .tex</span></button>              <button type="button" data-action="paste-tex" class="quiet-action">Paste TeX</button>
+<button type="button" data-action="examples" class="quiet-action" aria-label="Examples" title="Examples" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-examples"></use></svg><span>Examples</span></button>
             </div>
           </div>
         </div>
@@ -139,7 +142,9 @@
     <div class="file-list">
       <button type="button" data-action="new" class="file-item" aria-label="New figure" title="New figure" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-new"></use></svg><span>New figure</span></button>
       <button type="button" data-action="open" class="file-item" aria-label="Open file…" title="Open file…" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-open"></use></svg><span>Open file…</span></button>
+      <button type="button" data-action="paste-tex" class="file-item"><svg class="icon" aria-hidden="true"><use href="#i-source"></use></svg><span>Paste TeX…</span></button>
       <button type="button" data-action="examples" class="file-item" aria-label="Examples" title="Examples" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-examples"></use></svg><span>Examples</span></button>
+      <button type="button" data-action="assets" class="file-item"><svg class="icon" aria-hidden="true"><use href="#i-open"></use></svg><span>Project files…</span></button>
       <button type="button" data-action="save-project" class="file-item" aria-label="Save project" title="Save project" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"></use></svg><span>Save project</span></button>
       <button type="button" data-action="export-tex" class="file-item" aria-label="Download .tex" title="Download .tex" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-source"></use></svg><span>Download .tex</span></button>
       <button type="button" data-action="export-svg" class="file-item" aria-label="Download SVG" title="Download SVG" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"></use></svg><span>Download SVG</span></button>
@@ -147,7 +152,7 @@
     </div>
     <div id="document-list" class="document-list"></div>
   </dialog>
-  <input type="file" id="file-input" hidden accept=".tex,.tikz,.json,.zip">
+  <input type="file" id="file-input" hidden accept=".tex,.tikz,.pgf,.latex,.ltx,.txt,.zip">
   <noscript>TikZ Studio requires JavaScript to draw and edit figures.</noscript>
 </body>
 </html>

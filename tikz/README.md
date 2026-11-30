@@ -6,11 +6,29 @@ Drag with the arrow or shape tools, double-click a label to edit its LaTeX, and 
 
 The magnet toggles snapping. Its chevron lets you choose geometry, alignment guides, and grid points separately. Hold Alt while dragging to suppress snapping, or press `]` to cycle between nearby targets. Space-drag pans. Escape cancels a gesture. For a measured segment, choose Exact segment in Actions or start a line and press Tab. Length accepts cm, mm, in, or pt.
 
-**Grid** toggles drafting guides. Open the chevron beside it to choose square, equilateral triangular, regular hexagonal, or dotted paper. Set the cell side (or dot spacing) in millimeters, the line weight (or dot radius) in screen pixels, and the opacity. A hexagon's size is its side length. Its six corners are snap targets. Panning and zooming preserve the lattice origin and its physical dimensions. If the spacing falls below four screen pixels, zoom in to reveal the grid and its snap targets. The settings travel with the local draft and project ZIP. TeX, SVG, and PDF exports contain the figure itself. For a grid printed with a plot, use **Edit plot → Axes and scale → Grid**.
+**Grid** toggles drafting guides. Open the chevron beside it to choose square, equilateral triangular, regular hexagonal, or dotted paper. Set the cell side (or dot spacing) in millimeters, the line weight (or dot radius) in screen pixels, and the opacity. A hexagon's size is its side length. Its six corners are snap targets. Panning and zooming preserve the lattice origin and its physical dimensions. If the spacing falls below four screen pixels, zoom in to reveal the grid and its snap targets. The settings travel with the local draft and project ZIP. For a grid printed with a figure, use **Plot → Axes → Labels, ticks and grid → Printed grid**.
 
 To construct common tangents, draw two circles and Shift-click to select both. Choose **Common tangents** in the inspector, then drag a circle to see the construction follow it. File → Save project downloads a ZIP containing the original TeX source, a compilable standalone document, attachment files, and editor metadata.
 
 The editor uses IndexedDB for local drafts. Browser storage is specific to a browser and site. Use project ZIPs to move between devices and for independent backups. A second tab writing a stale draft creates a recovered copy.
+
+## Plotting a plane curve
+
+Choose **Plot → Add → Curve equation**. Enter `y=sin(x)`, `x=y^2`, `(cos(t),sin(2*t))`, `r=1+cos(t)`, or `y^2=x^3-x`. Set the domain and angle units in the same dialog. For a working example, open **File → Examples → Nodal cubic**, then **Edit plot**. Add a point at the origin and cycle the snap targets with `]` to choose a branch before constructing its tangent.
+
+- **Add → Exact point or label** accepts coordinates such as `3/2` and `sqrt(2)`. Attach a point to a curve or snap to an intercept, extremum or intersection. Select it to construct a tangent, normal or projection. Dragging a label adjusts its printed offset while its attachment stays on the curve.
+- **Add → Construct by points** builds circles and arcs through three points, a conic through five, or a cubic Bézier with two tangent handles. Enter the coordinates or pick them on the plot. Drag control points to revise the construction.
+- **Add → Parameters and sliders** defines named values for a family. The **Elliptic curve family** example has sliders for both coefficients. Select a family curve and choose **Actions → Freeze family members** to compare several values on the same axes.
+- **Add** also accepts measured data, column mappings and horizontal or vertical error bars. Select the series and open **Actions → Fit or interpolate** for regression, interpolation or smoothing. Use **Pick enclosed region** to shade a lobe, or **Shaded region** to choose boundaries or an inequality.
+- **Axes** sets coordinate limits, equal units, logarithmic scales, custom ticks, labels, and paper dimensions in centimeters. Add a panel or inset to share a range while keeping independent limits on the other axis.
+
+Explicit and parametric expressions export as PGFPlots commands. Implicit curves and shaded contours export as sampled coordinates with their editable definitions in TeX comments. The plotter traces implicit branches and locates features numerically within the displayed range. A sufficiently small component or closely spaced pair of roots may require tighter limits. **Done** compiles the authored figure for print.
+
+## Opening existing work
+
+Use **File → Paste TeX**, open a source file, or open a ZIP with its main document and inputs. A snippet can start with a drawing command, a PGFPlots series, a matrix, or a math environment. Complete documents keep their preambles. The first view shows the compiled artwork. Use **Edit shapes**, **Edit plot**, or **Edit diagram** when available. The picture selector can focus on a particular picture or on the local coordinates of a transformed scope.
+
+**Edit source** opens the authored text, including macros, loops and package-specific commands. For a project, use the source file selector to edit included figures and data. **File → Project files** attaches additional assets. Recompilation always starts from the main document. The page selector changes the page shown and exported as SVG. PDF export includes every page.
 
 ## Figure support
 
@@ -19,7 +37,7 @@ The editor uses IndexedDB for local drafts. Browser storage is specific to a bro
 | Literal points, circles, ellipses, rectangles, paths, cubic curves, arrows and math labels | Edit on the canvas, numerically in the inspector, or in source. |
 | Named anchors, style definitions and graph relationships | Source edits preserve untouched command text. The project stores additional geometry relationships, groups and locks. |
 | Commutative diagrams and PGFPlots | Edit with the diagram and plot tools or in source. The browser compiles their native LaTeX. |
-| Macros, loops, transformed scopes and other opaque TikZ | Edit the original source. Use the compiled preview to see the full figure. |
+| Transformed scopes, macros and loops | Open a scope to edit its literal geometry in local coordinates. Edit macro definitions and loops in Source and review the compiled figure. |
 | TeX packages | The local pdfTeX distribution includes TikZ, tikz-cd and PGFPlots. Unsupported package or engine requirements produce a diagnostic. |
 
 The SVG editing canvas gives immediate feedback during drawing. Compiled SVG and PDF use the pinned TeX engine. Compilation runs in a cancelable worker and downloads the local engine and package bundle on first use. All rendering happens in the browser. The site service worker caches the workspace and the optional compiler for offline use.
@@ -28,7 +46,7 @@ The SVG editing canvas gives immediate feedback during drawing. Compiled SVG and
 
 Serve the repository root with a local HTTP server and open `/tikz/`. The editor has no build step and uses only static assets. Its material textures, fonts, and MathJax label renderer live in the parent website.
 
-Run the repository's Jekyll checks, `node scripts/check_tikz_geometry.mjs`, and `node scripts/check_tikz_source.mjs`. Run `node scripts/check_tikz_browser.mjs` with Node 18+ and Chrome or Chromium to test opening the editor, restoring a draft, exporting compiled files, and reopening a project. Set `CHROME_BIN` to the browser executable if needed.
+Run the repository's Jekyll checks and the `scripts/check_tikz_*.mjs` scripts with Node 18+. The browser script uses Chrome or Chromium to exercise the canvas, paste multi-page TeX, edit native plot equations, export compiled files, and reopen a project. Set `CHROME_BIN` to the browser executable if needed.
 
 Run `python3 scripts/build_tikz_cache.py` after editing cached assets and `python3 scripts/build_tikz_cache.py --check` before publishing.
 

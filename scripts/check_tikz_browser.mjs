@@ -156,8 +156,7 @@ try {
       returnByValue: true,
       awaitPromise: true,
     });
-    if (exceptionDetails)
-      throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
     return result.value;
   };
   const checkPage = (label, expression) =>
@@ -204,7 +203,12 @@ try {
   async function gridControls() {
     const form = document.querySelector('dialog[open] .grid-form');
     const [spacing, weight] = form.querySelectorAll('input[type=number]');
-    return [form.querySelector('select').value, spacing.valueAsNumber, weight.valueAsNumber, form.querySelector('input[type=range]').valueAsNumber];
+    return [
+      form.querySelector('select').value,
+      spacing.valueAsNumber,
+      weight.valueAsNumber,
+      form.querySelector('input[type=range]').valueAsNumber,
+    ];
   }
   const gridValues = '(' + gridControls.toString() + ')()';
   const expectedGrid = ['hexagon', 7.5, 1.25, 60];
@@ -261,8 +265,7 @@ try {
   await click('new');
   await checkPage(
     'empty new figure',
-    "!document.querySelector('#empty-state').hidden && document.querySelector('#source').value!==" +
-      expected,
+    "!document.querySelector('#empty-state').hidden && document.querySelector('#source').value!==" + expected,
   );
   const dom = await page('DOM.getDocument');
   const { nodeId } = await page('DOM.querySelector', {
@@ -285,7 +288,8 @@ try {
 
   async function checkCompilerIsolation() {
     const { compileTikz } = await import('./compiler.mjs');
-    const source = '\\begin{tikzpicture}\\begin{axis}\\addplot table[x=x,y=y,col sep=comma] {isolated.csv};\\end{axis}\\end{tikzpicture}';
+    const source =
+      '\\begin{tikzpicture}\\begin{axis}\\addplot table[x=x,y=y,col sep=comma] {isolated.csv};\\end{axis}\\end{tikzpicture}';
     const assets = { 'isolated.csv': new TextEncoder().encode('x,y\n1,2\n2,3\n') };
     const svg = (await compileTikz(source, { assets })).svg;
     async function missingFile() {
@@ -307,6 +311,139 @@ try {
   }
   assert.deepEqual(await evaluate('(' + checkCompilerIsolation.toString() + ')()'), [true, true, true, true]);
   console.log('PASS project assets isolated after successful and failed compilations');
+
+  // Paste through the canvas clipboard handler. Check both compiled pages and
+  // edit the second picture without changing its neighbor's opaque source.
+  const mixed = [
+    '\\documentclass{article}',
+    '\\usepackage{tikz}',
+    '\\pagestyle{empty}',
+    '\\begin{document}',
+    '\\begin{tikzpicture}',
+    '\\foreach \\x in {0,1}{\\fill (\\x,0) circle (.1);}',
+    '\\draw[red] (0,0) circle (1);',
+    '\\end{tikzpicture}',
+    '\\newpage',
+    '\\begin{tikzpicture}',
+    '% retain this comment and the loop above',
+    '\\draw (2,0) -- (3,1);',
+    '\\end{tikzpicture}',
+    '\\end{document}',
+  ].join('\n');
+  async function pasteTeX(text) {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    const canvas = document.querySelector('#canvas');
+    canvas.focus();
+    const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+    return !canvas.dispatchEvent(event);
+  }
+  const currentSource = () => evaluate("document.querySelector('#source').value");
+  const buttonByText = (selector, text) =>
+    evaluate(
+      'Array.from(document.querySelectorAll(' +
+        JSON.stringify(selector) +
+        ')).find(b=>b.textContent.trim()===' +
+        JSON.stringify(text) +
+        ').click()',
+    );
+  assert.equal(await evaluate('(' + pasteTeX.toString() + ')(' + JSON.stringify(mixed) + ')'), true);
+  await checkPage(
+    'pasted source and two compiled pages',
+    "document.querySelector('#source').value===" +
+      JSON.stringify(mixed) +
+      " && document.querySelector('.compiled-board .page-picker select')?.options.length===2",
+  );
+  await evaluate(
+    "const pages=document.querySelector('.compiled-board .page-picker select');pages.value='1';pages.dispatchEvent(new Event('change'))",
+  );
+  await checkPage(
+    'second rendered page',
+    "document.querySelector('.compiled-figure img')?.alt.includes('page 2')",
+  );
+  await buttonByText('.compiled-tools button', 'Edit shapes');
+  await evaluate(
+    "const pick=document.querySelector('.canvas-controls select');pick.value='1:-1';pick.dispatchEvent(new Event('change'))",
+  );
+  await checkPage(
+    'second canvas picture',
+    "document.querySelector('#canvas [data-object-id] path')?.getAttribute('d').includes('3 1')",
+  );
+  await click('source');
+  const revised = mixed.replace('(3,1)', '(4,1)');
+  await evaluate(
+    "const code=document.querySelector('#source');code.value=" +
+      JSON.stringify(revised) +
+      ";code.dispatchEvent(new Event('input',{bubbles:true}))",
+  );
+  await checkPage(
+    'updated second canvas picture',
+    "document.querySelector('#canvas [data-object-id] path')?.getAttribute('d').includes('4 1')",
+  );
+  assert.equal(await currentSource(), revised);
+  console.log(
+    'PASS pasted mixed TeX, selected a compiled page and edited a picture while preserving its neighbors',
+  );
+
+  // Edit an imported native parametric series through the same controls as
+  // a new curve, then undo back to the byte-for-byte original figure.
+  await click('examples');
+  await buttonByText('dialog[open] button', 'Nodal cubic');
+  await checkPage(
+    'native nodal cubic compiled',
+    "document.querySelector('#document-title').value==='Nodal cubic' && document.querySelector('.compiled-figure img') && document.querySelector('.compiled-board').dataset.stale==='false'",
+  );
+  const nativeNodal = await currentSource();
+  await buttonByText('.compiled-tools button', 'Edit plot');
+  await checkPage('plane plot workspace', '!!document.querySelector(\'.pw svg[aria-label="Plot canvas"]\')');
+  async function chooseParametric() {
+    const { readPlot } = await import('./plot-model.mjs');
+    const model = readPlot(document.querySelector('#source').value);
+    const curve = model.axes[0].curves.find((c) => c.kind === 'parametric');
+    const object = document.querySelector('select[aria-label="Plot object"]');
+    object.value = curve.id;
+    object.dispatchEvent(new Event('change'));
+    document.querySelector('[aria-label="Edit selected plot object"]').click();
+  }
+  await evaluate('(' + chooseParametric.toString() + ')()');
+  await checkPage(
+    'curve editor',
+    "document.querySelector('dialog[open]')?.getAttribute('aria-label')==='Edit curve' && !!document.querySelector('dialog[open] .primary')",
+  );
+  const changeNodal = () => {
+    const label = [...document.querySelectorAll('dialog[open] label')].find(
+      (el) => el.querySelector('span')?.textContent === 'Equation',
+    );
+    const input = label.querySelector('input,textarea');
+    input.value = '(t^2-1,2*t*(t^2-1))';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.closest('dialog').querySelector('.primary').click();
+  };
+  await evaluate('(' + changeNodal.toString() + ')()');
+  await checkPage(
+    'updated native curve',
+    "!document.querySelector('dialog[open]') && document.querySelector('#source').value.includes('2*t*(t^2-1)')",
+  );
+  const editedNodal = await currentSource();
+  for (const line of nativeNodal.split('\n').filter((s) => s.includes('dashed')))
+    assert.ok(editedNodal.includes(line));
+  await click('undo');
+  await checkPage(
+    'undo native plot edit',
+    "document.querySelector('#source').value===" + JSON.stringify(nativeNodal),
+  );
+  await click('redo');
+  await checkPage(
+    'redo native plot edit',
+    "document.querySelector('#source').value===" + JSON.stringify(editedNodal),
+  );
+  await buttonByText('.pw-bar button', 'Done');
+  await checkPage(
+    'recompiled native edit',
+    "document.querySelector('.compiled-board').dataset.stale==='false' && !!document.querySelector('.compiled-figure img')",
+  );
+  assert.deepEqual(await evaluate('pageErrors'), []);
+  console.log('PASS native nodal curve edit, exact source undo, redo and local TeX proof');
 } catch (error) {
   if (evaluate) {
     const state = await evaluate(

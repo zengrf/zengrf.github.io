@@ -22,7 +22,19 @@ self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
     const requests = Object.keys(manifest.core).map(name => releaseRequest(new URL(name, scope).href));
-    await cache.addAll(requests);
+    // Keep the first visit responsive on narrow connections. The worker activates
+    // only after every file for this release passes its integrity check.
+    async function cacheFile(request) {
+      try {
+        await cache.add(request);
+      } catch {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        await cache.add(request);
+      }
+    }
+    for (let i = 0; i < requests.length; i += 6) {
+      await Promise.all(requests.slice(i, i + 6).map(cacheFile));
+    }
   })());
 });
 

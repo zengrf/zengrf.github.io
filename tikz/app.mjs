@@ -1,7 +1,16 @@
+import {
+  pastedTeX,
+  looksLikeTeX,
+  tikzPictures,
+  tikzScopes,
+  withPlotPackage,
+  includeContext,
+} from './tex-import.mjs';
 import { createCanvas } from './canvas.mjs';
+import { containsPlotSeries, axesIn } from './plot-tex.mjs';
 import { normalizeGrid } from './grid.mjs';
 import { editGrid } from './grid-dialog.mjs';
-import { parseTikz, updateTikz, standalone, selectionTikz } from './source.mjs';
+import { editablePictures, parseTikz, updateTikz, standalone, selectionTikz } from './source.mjs';
 import { drawInspector } from './inspector.mjs';
 import { renderLabel, onLabelsReady } from './math-labels.mjs';
 import {
@@ -62,6 +71,171 @@ const compiledFigure = el('div', { class: 'compiled-figure' }),
   boardControls = el('div', { class: 'compiled-tools' });
 compiledBoard.append(compiledFigure, boardControls);
 $('#canvas').after(compiledBoard);
+const plotHost = el('div', { class: 'plot-host', hidden: true, 'aria-label': 'Plot workspace' });
+compiledBoard.after(plotHost);
+const drawingControls = document.querySelector('.canvas-controls');
+const proofButton = button(
+  'Compiled figure',
+  () => {
+    viewing = 'compiled';
+    showSpecial();
+  },
+  { class: 'utility-button', hidden: true },
+);
+const pictureSelect = el('select', { 'aria-label': 'Edit picture', hidden: true });
+drawingControls.append(pictureSelect, proofButton);
+let viewing = 'auto',
+  plotSession,
+  plotTicket = 0,
+  localPlotEdit = false,
+  svgPages = [],
+  activePage = 0;
+function closePlot() {
+  plotTicket++;
+  plotSession?.instance?.destroy();
+  plotSession = undefined;
+  plotHost.replaceChildren();
+  plotHost.hidden = true;
+  document.querySelector('.workbench').classList.remove('in-plot');
+  if (viewing === 'plot') viewing = 'auto';
+}
+const sourcePicker = el('select', { 'aria-label': 'Source file', hidden: true });
+$('#source').before(sourcePicker);
+const assetText = new WeakMap(),
+  utf8 = new TextEncoder();
+const editableFile = (name) =>
+  /\.(?:tex|ltx|latex|pgf|tikz|sty|cls|cfg|def|bib|csv|tsv|dat|txt)$/i.test(name);
+function activeSource() {
+  const data = doc.editFile && doc.assets?.[doc.editFile];
+  if (!data) return doc.source;
+  if (!assetText.has(data)) assetText.set(data, new TextDecoder().decode(data));
+  return assetText.get(data);
+}
+function setActiveSource(text) {
+  if (doc.editFile && Object.hasOwn(doc.assets, doc.editFile)) {
+    const bytes = utf8.encode(text);
+    doc.assets[doc.editFile] = bytes;
+    assetText.set(bytes, text);
+  } else doc.source = text;
+}
+function syncSourcePicker() {
+  const files = Object.keys(doc.assets || {}).filter(editableFile);
+  const names = JSON.stringify(files);
+  if (sourcePicker.dataset.names !== names) {
+    sourcePicker.replaceChildren(
+      el('option', { value: '' }, 'Main document'),
+      ...files.map((file) => el('option', { value: file }, file)),
+    );
+    sourcePicker.dataset.names = names;
+  }
+  sourcePicker.value = doc.editFile || '';
+  sourcePicker.hidden = !files.length;
+}
+function selectSourceFile(file) {
+  if (file === doc.editFile || (file && !Object.hasOwn(doc.assets, file))) return;
+  closePlot();
+  sourceTyping = false;
+  doc.fileViews ??= {};
+  const before = doc.editFile || '/';
+  doc.fileViews[before] = {
+    objects: doc.objects,
+    pictureData: doc.pictureData,
+    pictureIndex: doc.pictureIndex,
+    scopeIndex: doc.scopeIndex,
+  };
+  doc.editFile = file;
+  const stored = doc.fileViews[file || '/'] || {};
+  doc.pictureData = stored.pictureData || {};
+  doc.pictureIndex = stored.pictureIndex || 0;
+  doc.scopeIndex = stored.scopeIndex ?? null;
+  doc.objects = resolveRelations(parseDocument(activeSource(), stored.objects || []));
+  selection = [];
+  viewing = 'compiled';
+  reflect();
+  refreshBackground();
+  canvas.fit();
+  requestSave();
+  schedulePreview();
+}
+sourcePicker.onchange = () => selectSourceFile(sourcePicker.value);
+function selectPicture(index, scope = -1) {
+  doc.pictureData ??= {};
+  doc.pictureData[[doc.pictureIndex || 0, doc.scopeIndex ?? -1].join(':')] = doc.objects;
+  doc.pictureIndex = index;
+  doc.scopeIndex = scope;
+  const stored = doc.pictureData[[index, scope].join(':')] || (scope === -1 && doc.pictureData[index]) || [];
+  doc.objects = resolveRelations(parseDocument(activeSource(), stored));
+  selection = [];
+  viewing = 'geometry';
+  reflect();
+  refreshBackground();
+  canvas.fit();
+  requestSave();
+}
+pictureSelect.onchange = () => selectPicture(...pictureSelect.value.split(':').map(Number));
+async function openPlot() {
+  if (plotSession) return;
+  if (doc.editFile && !/\.(?:tex|ltx|latex|pgf|tikz)$/i.test(doc.editFile)) selectSourceFile('');
+  const ticket = ++plotTicket,
+    owner = doc;
+  const [io, ui, fragment] = await Promise.all([
+    import('./plot-model.mjs'),
+    import('./plot-workspace.mjs'),
+    import('./plot-fragment.mjs'),
+  ]);
+  if (ticket !== plotTicket || owner !== doc) return;
+  const context = includeContext(doc.source, doc.assets, doc.editFile);
+  let model = fragment.readEditablePlot(activeSource(), doc.assets, context);
+  if (!model.axes.length) {
+    if (context === 'mixed' || context === 'inside-axis')
+      throw new Error('Open the parent axis in Source to add a plot here.');
+    const base =
+      !doc.editFile && activeSource().trim() && !tikzPictures(activeSource()).length
+        ? standalone(activeSource(), doc.assets)
+        : activeSource();
+    const next = fragment.writeEditablePlot(base, { axes: [io.newAxis()] }, doc.assets, context);
+    model = fragment.readEditablePlot(next, doc.assets, context);
+    if (!model.axes.length) throw new Error('Could not place an axis in this source.');
+    changeSource(next, { entry: doc.editFile ? withPlotPackage(doc.source) : undefined });
+  }
+  viewing = 'plot';
+  setPanels('inspector', false);
+  plotHost.hidden = false;
+  document.querySelector('.workbench').classList.add('in-plot');
+  const session = { fragment, context, source: activeSource() };
+  plotSession = session;
+  try {
+    session.instance = ui.mountPlotWorkspace(plotHost, {
+      model,
+      onStatus: info,
+      onSource: () => setPanels('source', true),
+      onChange(next) {
+        if (plotSession !== session || session.source !== activeSource())
+          throw new Error('The source changed. Reopen the plot to edit this version.');
+        const result = fragment.writeEditablePlot(activeSource(), next, doc.assets, context);
+        if (result === activeSource()) return true;
+        localPlotEdit = true;
+        try {
+          session.source = result;
+          changeSource(result);
+        } finally {
+          localPlotEdit = false;
+        }
+        return fragment.readEditablePlot(result, doc.assets, context);
+      },
+      onClose() {
+        closePlot();
+        viewing = 'compiled';
+        showSpecial();
+      },
+    });
+  } catch (error) {
+    closePlot();
+    refreshBackground();
+    throw error;
+  }
+  refreshBackground();
+}
 let snapOptions = { geometry: true, guides: true, grid: true };
 const narrow = () => matchMedia('(max-width: 760px)').matches;
 const info = (message) => {
@@ -75,10 +249,20 @@ function selectedObjects() {
 }
 function reservedNodeNames() {
   // Also reserve literal names inside scopes that are edited in Source.
-  return Array.from(doc.source.matchAll(/\(([A-Za-z][\w:-]*)\)/g), (match) => match[1]);
+  return Array.from(activeSource().matchAll(/\(([A-Za-z][\w:-]*)\)/g), (match) => match[1]);
 }
 function snapState() {
-  return { source: doc.source, objects: structuredClone(doc.objects), selection: [...selection] };
+  return {
+    source: doc.source,
+    editFile: doc.editFile || '',
+    fileViews: structuredClone(doc.fileViews || {}),
+    assets: { ...doc.assets },
+    objects: structuredClone(doc.objects),
+    pictureIndex: doc.pictureIndex || 0,
+    scopeIndex: doc.scopeIndex,
+    pictureData: structuredClone(doc.pictureData || {}),
+    selection: [...selection],
+  };
 }
 function checkpoint() {
   undo.push(snapState());
@@ -146,11 +330,21 @@ function setPanels(name, open = true) {
   if (name === 'source' && open) sourceField.focus();
   if (name === 'preview') {
     if (open) refreshPreview();
-    else cancelPreview();
+    else if (!specialView) cancelPreview();
   }
 }
 function parseDocument(source, previous) {
-  const result = parseTikz(source, previous);
+  if (doc.pictureIndex || (doc.scopeIndex >= 0 && doc.scopeIndex != null)) {
+    const pictures = editablePictures(source);
+    if (!pictures[doc.pictureIndex]) doc.pictureIndex = 0;
+    if (
+      doc.scopeIndex >= 0 &&
+      doc.scopeIndex != null &&
+      !tikzScopes(source, pictures[doc.pictureIndex])[doc.scopeIndex]
+    )
+      doc.scopeIndex = null;
+  }
+  const result = parseTikz(source, previous, doc.pictureIndex || 0, doc.scopeIndex ?? null);
   diagnostics = result.diagnostics || [];
   preserved = result.preserved || [];
   const prior = new Map(previous.map((o) => [o.id, o]));
@@ -171,7 +365,8 @@ function parseDocument(source, previous) {
   });
 }
 function reflect() {
-  if (sourceField.value !== doc.source) sourceField.value = doc.source;
+  syncSourcePicker();
+  if (sourceField.value !== activeSource()) sourceField.value = activeSource();
   if (document.activeElement !== $('#document-title')) $('#document-title').value = doc.title;
   $('#paper-width').value = String(doc.paper);
   $('#diagnostics').replaceChildren(
@@ -190,8 +385,9 @@ function emptyState() {
   $('#empty-state').hidden =
     tool !== 'select' ||
     specialView ||
+    plotSession ||
     doc.objects.length > 0 ||
-    doc.source.replace(/\\(begin|end)\{tikzpicture\}|%[^\n]*|\s/g, '') !== '';
+    activeSource().replace(/\\(begin|end)\{tikzpicture\}|%[^\n]*|\s/g, '') !== '';
 }
 function refreshInspector() {
   drawInspector(inspector, doc, selection, {
@@ -206,7 +402,7 @@ function refreshInspector() {
     clearPreview: () => canvas.clearPreview(),
     markKey: (enabled) => canvas.markKey(enabled),
   });
-  const special = hasSpecial(doc.source);
+  const special = hasSpecial(activeSource());
   if (special)
     inspector.prepend(button(special === 'plot' ? 'Edit plot' : 'Edit diagram', () => action(special)));
   if (preserved.length) {
@@ -218,7 +414,7 @@ function refreshInspector() {
         el('summary', {}, 'Source objects (' + items.length + ')'),
       );
       for (const r of items) {
-        const line = doc.source.slice(0, r.start).split('\n').length;
+        const line = activeSource().slice(0, r.start).split('\n').length;
         list.append(
           button(r.kind + ' · line ' + line, () => {
             setPanels('source', true);
@@ -254,9 +450,11 @@ function sceneChange(objects, reason) {
   try {
     objects = resolveRelations(objects);
     const next = updateTikz(
-      doc.source,
+      activeSource(),
       doc.objects.filter((o) => !o.unresolved),
       objects.filter((o) => !o.unresolved),
+      doc.pictureIndex || 0,
+      doc.scopeIndex ?? null,
     );
     checkpoint();
     // Canvas-only relationships and grouping travel with the project.
@@ -274,7 +472,7 @@ function sceneChange(objects, reason) {
           }
         : o;
     });
-    doc.source = next;
+    setActiveSource(next);
     reflect();
     requestSave();
     schedulePreview();
@@ -284,7 +482,7 @@ function sceneChange(objects, reason) {
     info(e.message);
   }
 }
-function changeSource(text, { record = true, typing = false } = {}) {
+function changeSource(text, { record = true, typing = false, entry } = {}) {
   const previous = doc.objects;
   if (record && (!typing || !sourceTyping)) checkpoint();
   sourceTyping = typing;
@@ -293,7 +491,8 @@ function changeSource(text, { record = true, typing = false } = {}) {
     sourceTimer = setTimeout(() => {
       sourceTyping = false;
     }, 700);
-  doc.source = text;
+  setActiveSource(text);
+  if (entry !== undefined) doc.source = entry;
   doc.objects = resolveRelations([
     ...parseDocument(
       text,
@@ -313,17 +512,24 @@ function history(back) {
   to.push(snapState());
   const state = from.pop();
   doc.source = state.source;
+  doc.editFile = state.editFile;
+  doc.assets = state.assets;
+  doc.fileViews = state.fileViews;
+  doc.pictureIndex = state.pictureIndex || 0;
+  doc.scopeIndex = state.scopeIndex;
+  doc.pictureData = state.pictureData || {};
   doc.objects = state.objects;
   selection = state.selection;
-  parseDocument(doc.source, doc.objects);
+  parseDocument(activeSource(), doc.objects);
   reflect();
   requestSave();
   schedulePreview();
   info(back ? 'Undone' : 'Redone');
 }
-function focusLine(n) {
+function focusLine(n, file) {
+  if (file !== undefined && (doc.editFile || '') !== file) selectSourceFile(file);
   setPanels('source');
-  const lines = doc.source.split('\n');
+  const lines = activeSource().split('\n');
   const start = lines.slice(0, Math.max(0, n - 1)).reduce((v, l) => v + l.length + 1, 0);
   sourceField.setSelectionRange(start, start + (lines[n - 1]?.length || 0));
   sourceField.focus();
@@ -437,7 +643,8 @@ const canvas = createCanvas($('#canvas'), {
 });
 onLabelsReady(() => canvas.refreshLabels());
 
-async function showDocument(next, save = true) {
+async function showDocument(next, save = true, boot = false) {
+  if (!boot) await startup;
   if (initialized) {
     await flushSave();
     if (storageFailed && dirty && backedUp !== generation) {
@@ -447,6 +654,12 @@ async function showDocument(next, save = true) {
   }
   initialized = false;
   cancelPreview();
+  closePlot();
+  viewing = next.proofFirst ? 'compiled' : 'auto';
+  svgPages = [];
+  activePage = 0;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = undefined;
   doc = next;
   doc.grid = normalizeGrid(doc.grid);
   canvas.setGrid(doc.grid);
@@ -456,7 +669,8 @@ async function showDocument(next, save = true) {
   redo = [];
   sourceTyping = false;
   const old = new Map((doc.objects || []).map((o) => [o.id, o]));
-  const restored = parseDocument(doc.source, doc.objects || []);
+  if (doc.editFile && !Object.hasOwn(doc.assets, doc.editFile)) doc.editFile = '';
+  const restored = parseDocument(activeSource(), doc.objects || []);
   doc.objects = resolveRelations([
     ...restored.map((o) => ({ ...old.get(o.id), ...o })),
     ...Array.from(old.values()).filter(
@@ -490,7 +704,7 @@ async function showDocument(next, save = true) {
     } catch {}
     info('Saved on this device');
   }
-  if (hasSpecial(doc.source) || (!doc.objects.length && doc.source.trim() !== EMPTY.trim())) showSpecial();
+  if (specialView || hasSpecial(activeSource())) showSpecial();
 }
 function cancelPreview() {
   clearTimeout(previewTimer);
@@ -506,13 +720,13 @@ function schedulePreview() {
     previewTimer = setTimeout(() => refreshPreview(), 600);
   }
 }
-function setPreviewStatus(text, line) {
+function setPreviewStatus(text, line, file) {
   let caption = $('#compile-status');
   if (!caption) {
     caption = el('div', { id: 'compile-status', role: 'status' });
     $('#preview').before(caption);
   }
-  caption.replaceChildren(line ? button(text, () => focusLine(line)) : document.createTextNode(text));
+  caption.replaceChildren(line ? button(text, () => focusLine(line, file)) : document.createTextNode(text));
 }
 async function refreshPreview() {
   cancelPreview();
@@ -527,19 +741,12 @@ async function refreshPreview() {
   try {
     const { compileTikz } = await import('./compiler.mjs');
     if (epoch !== previewEpoch) return;
-    const { svg } = await compileTikz(source, { assets, signal: controller.signal });
+    const { pages } = await compileTikz(source, { assets, signal: controller.signal });
     if (epoch !== previewEpoch) return;
-    const img = el('img', { alt: 'Compiled TikZ figure' });
-    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-    img.src = url;
-    $('#preview').replaceChildren(img);
-    const art = img.cloneNode();
-    art.onload = () => sizeCompiledFigure();
-    compiledFigure.replaceChildren(art);
-    sizeCompiledFigure();
+    svgPages = pages;
+    activePage = Math.min(activePage, pages.length - 1);
+    displayPage(activePage);
     compiledBoard.dataset.stale = 'false';
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    previewUrl = url;
     lastRenderedSource = source;
     $('#preview').dataset.stale = 'false';
     setPreviewStatus('Compiled locally');
@@ -548,19 +755,50 @@ async function refreshPreview() {
       if (specialView) {
         boardControls.append(
           button((lastRenderedSource ? 'Previous preview · ' : '') + 'Compile error · show source', () =>
-            focusLine(e.line || 1),
+            focusLine(e.line || 1, e.file || ''),
           ),
         );
         if (!compiledFigure.childElementCount) compiledFigure.textContent = e.message;
       }
       setPreviewStatus(
-        (e.line ? 'Line ' + e.line + ' · ' : '') +
+        (e.file ? e.file + ' · ' : '') +
+          (e.line ? 'Line ' + e.line + ' · ' : '') +
           e.message +
           (lastRenderedSource ? ' · Previous preview shown' : ''),
         e.line,
+        e.file || '',
       );
     }
   }
+}
+function displayPage(index) {
+  if (!svgPages[index]) return;
+  activePage = index;
+  const img = el('img', { alt: 'Compiled TeX, page ' + (index + 1) });
+  const url = URL.createObjectURL(new Blob([svgPages[index]], { type: 'image/svg+xml' }));
+  img.src = url;
+  const art = img.cloneNode();
+  art.onload = () => sizeCompiledFigure();
+  compiledFigure.replaceChildren(art);
+  $('#preview').replaceChildren(img);
+  for (const [parent, where] of [
+    [compiledBoard, boardControls],
+    [$('#preview-panel'), $('#preview')],
+  ]) {
+    parent.querySelector('.page-picker')?.remove();
+    if (svgPages.length > 1) {
+      const picker = el('select', { 'aria-label': 'Rendered page' });
+      svgPages.forEach((_, i) =>
+        picker.append(
+          el('option', { value: i, selected: i === index }, 'Page ' + (i + 1) + ' of ' + svgPages.length),
+        ),
+      );
+      picker.onchange = () => displayPage(Number(picker.value));
+      where.before(el('div', { class: 'page-picker' }, picker));
+    }
+  }
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = url;
 }
 function sizeCompiledFigure(command) {
   const img = compiledFigure.querySelector('img');
@@ -596,24 +834,88 @@ compiledFigure.addEventListener(
   { passive: false },
 );
 function refreshBackground() {
-  const supported = hasSpecial(doc.source);
-  const blank = doc.source.replace(/\\(begin|end)\{tikzpicture\}|%[^\n]*|\s/g, '') === '';
-  specialView = !blank && !doc.objects.length;
-  compiledBoard.hidden = !specialView;
-  const name = supported === 'plot' ? 'Edit plot' : supported === 'diagram' ? 'Edit diagram' : 'Edit source';
-  boardControls.replaceChildren(
-    button(name, () => (supported ? action(supported) : setPanels('source', true))),
-  );
-  if (specialView) {
-    const run = () => (supported ? action(supported) : setPanels('source', true));
-    compiledFigure.ondblclick = run;
+  const worksheet = hasSpecial(activeSource());
+  const hasPlot =
+    /\\(?:addplot|begin\s*\{(?:axis|semilog|loglog))/.test(activeSource()) &&
+    (axesIn(activeSource()).length > 0 || containsPlotSeries(activeSource()));
+  const blank = activeSource().replace(/\\(begin|end)\{tikzpicture\}|%[^\n]*|\s/g, '') === '';
+  const pictures = editablePictures(activeSource());
+  const mixed =
+    pictures.length > 1 || preserved.some((r) => !['preamble', 'trailing source'].includes(r.kind));
+  if (plotSession && plotSession.source !== activeSource() && !localPlotEdit) {
+    try {
+      const model = plotSession.fragment.readEditablePlot(activeSource(), doc.assets, plotSession.context);
+      if (model.axes.length) {
+        plotSession.instance.update(model);
+        plotSession.source = activeSource();
+      } else closePlot();
+    } catch {
+      closePlot();
+    }
   }
-  for (const b of drawingTools) b.disabled = specialView && b.dataset.tool !== 'select';
+  specialView =
+    !plotSession &&
+    !blank &&
+    (viewing === 'compiled' ||
+      (!doc.objects.length && viewing !== 'geometry') ||
+      (mixed && viewing === 'auto'));
+  compiledBoard.hidden = !specialView;
+  proofButton.hidden = Boolean(plotSession) || specialView || !(mixed || doc.proofFirst);
+  if (!plotSession && !specialView && pictures.length) {
+    const options = pictures.flatMap((p, i) => [
+      [i + ':-1', 'Picture ' + (i + 1)],
+      ...tikzScopes(activeSource(), p).map((_, j) => [
+        i + ':' + j,
+        'Scope ' + (i + 1) + '.' + (j + 1) + ' · local coordinates',
+      ]),
+    ]);
+    pictureSelect.hidden = options.length < 2;
+    const choices = options.map(([key]) => key).join(',');
+    if (pictureSelect.dataset.choices !== choices) {
+      pictureSelect.replaceChildren(...options.map(([key, label]) => el('option', { value: key }, label)));
+      pictureSelect.dataset.choices = choices;
+    }
+    pictureSelect.value = (doc.pictureIndex || 0) + ':' + (doc.scopeIndex ?? -1);
+  } else pictureSelect.hidden = true;
+  const buttons = [];
+  if (hasPlot) buttons.push(button('Edit plot', () => action('plot')));
+  if (worksheet === 'diagram') buttons.push(button('Edit diagram', () => action('diagram')));
+  if (worksheet === 'plot') buttons.push(button('Worksheet', () => action('plot-worksheet')));
+  if (doc.objects.length || pictures.length)
+    buttons.push(
+      button('Edit shapes', () => {
+        if (!doc.objects.length && pictures.length)
+          selectPicture(
+            doc.pictureIndex || 0,
+            tikzScopes(activeSource(), pictures[doc.pictureIndex || 0]).length ? 0 : -1,
+          );
+        else {
+          viewing = 'geometry';
+          refreshBackground();
+          canvas.fit();
+        }
+        if (!narrow() && mixed) setPanels('preview', true);
+      }),
+    );
+  const children = Object.keys(doc.assets).filter(
+    (name) => /\.(?:tex|tikz|pgf)$/i.test(name) && name !== doc.editFile,
+  );
+  if (!doc.objects.length && !hasPlot && !worksheet && children.length === 1)
+    buttons.push(
+      button('Edit ' + children[0], () => {
+        selectSourceFile(children[0]);
+        setPanels('source', true);
+      }),
+    );
+  buttons.push(button('Edit source', () => setPanels('source', true)));
+  boardControls.replaceChildren(...buttons);
+  compiledFigure.ondblclick = () => buttons[0].click();
+  for (const b of drawingTools) b.disabled = (specialView || !!plotSession) && b.dataset.tool !== 'select';
   for (const b of document.querySelectorAll(
     '[data-action="snap"],[data-action="snap-options"],[data-action="grid"],[data-action="grid-options"]',
   ))
-    b.disabled = specialView;
-  if (!specialView && initialized)
+    b.disabled = specialView || !!plotSession;
+  if (!specialView && initialized && !plotSession)
     $('#zoom-level').textContent = Math.round((canvas.getView().scale / 37.79527559) * 100) + '%';
   emptyState();
 }
@@ -631,9 +933,30 @@ async function openFile(file) {
   else {
     const text = await file.text();
     if (text.includes('\0')) throw new Error('Open a TeX source file or a project ZIP.');
-    next = newDocument(file.name.replace(/\.(tex|tikz)$/i, ''), text);
+    next = imported(file.name.replace(/\.(tex|tikz|latex)$/i, ''), text);
   }
   await showDocument(next);
+}
+function imported(title, text) {
+  if (text.includes('\0')) throw new Error('Expected TeX text.');
+  return { ...newDocument(title, pastedTeX(text)), proofFirst: true };
+}
+function pasteDialog() {
+  const input = el('textarea', {
+    rows: 10,
+    spellcheck: false,
+    'aria-label': 'TeX to import',
+    placeholder: 'Paste a figure, math environment, or LaTeX document',
+  });
+  modal('Paste TeX', el('div', { class: 'workspace-form' }, input), {
+    action: 'Open figure',
+    wide: true,
+    accept: async () => {
+      if (!input.value.trim()) throw new Error('Paste some TeX first.');
+      await showDocument(imported('Pasted figure', input.value));
+    },
+  });
+  input.focus();
 }
 async function fileMenu() {
   const box = $('#file-dialog'),
@@ -675,6 +998,8 @@ function examples() {
     ['Commutative square', squareExample],
     ['Parabola', plotExample],
     ['Nodal cubic', nodalCubicExample],
+    ['Elliptic curve family', async () => (await import('./plot-examples.mjs')).familyExample()],
+    ['Cusp and tangent', async () => (await import('./plot-examples.mjs')).cuspExample()],
   ];
   const list = el('div', { class: 'file-list' });
   const box = modal('Examples', list);
@@ -684,7 +1009,13 @@ function examples() {
         title,
         async () => {
           box.close();
-          await showDocument(newDocument(title, src));
+          try {
+            const interactive = typeof src === 'function';
+            await showDocument(newDocument(title, interactive ? await src() : src));
+            if (interactive && doc.title === title) await openPlot();
+          } catch (error) {
+            info(error.message);
+          }
         },
         { class: 'file-item' },
       ),
@@ -739,14 +1070,27 @@ function assetDialog() {
     input = el('input', { type: 'file', multiple: true });
   const body = el('div', { class: 'workspace-form' }, field('Attach files', input), list);
   function render() {
+    syncSourcePicker();
     list.replaceChildren(
       ...Object.keys(doc.assets).map((name) =>
         el(
           'div',
           { class: 'field-actions' },
           el('span', {}, name),
+          ...(editableFile(name)
+            ? [
+                button('Edit', () => {
+                  document.querySelector('dialog[open]')?.close();
+                  selectSourceFile(name);
+                  setPanels('source', true);
+                }),
+              ]
+            : []),
           button('Remove', () => {
+            checkpoint();
+            if (doc.editFile === name) selectSourceFile('');
             delete doc.assets[name];
+            if (plotSession) plotSession.source = null;
             requestSave();
             schedulePreview();
             render();
@@ -765,7 +1109,7 @@ function assetDialog() {
         throw new Error('A project can contain up to 297 attachments.');
       const names = new Set(Object.keys(doc.assets));
       for (const f of incoming) {
-        if (!safePath(f.name) || ['main.tex', 'figure.tex', 'project.json'].includes(f.name))
+        if (!safePath(f.name) || f.name === 'project.json')
           throw new Error('Choose an asset with a simple, distinct filename.');
         if (names.has(f.name)) throw new Error('An asset with that name already exists.');
         names.add(f.name);
@@ -775,7 +1119,9 @@ function assetDialog() {
         incoming.map(async (f) => [f.name, new Uint8Array(await f.arrayBuffer())]),
       );
       if (owner !== doc) return;
+      checkpoint();
       Object.assign(doc.assets, Object.fromEntries(additions));
+      if (plotSession) plotSession.source = null;
       requestSave();
       render();
       schedulePreview();
@@ -787,17 +1133,19 @@ function assetDialog() {
   modal('Project assets', body);
 }
 function styleDialog() {
-  const styles = [...doc.source.matchAll(/(?:\\tikzset\s*\{\s*|[\[,]\s*)([\w /.:-]+?)\/\.style\s*=\s*\{/g)];
+  const styles = [
+    ...activeSource().matchAll(/(?:\\tikzset\s*\{\s*|[\[,]\s*)([\w /.:-]+?)\/\.style\s*=\s*\{/g),
+  ];
   const list = el('div', { class: 'workspace-form' });
   const box = modal('Named styles', list);
   function styleForm(name, start, end) {
     box.close();
-    const original = start === null ? 'draw=black' : doc.source.slice(start, end);
+    const original = start === null ? 'draw=black' : activeSource().slice(start, end);
     const id = el('input', { value: name, readonly: start !== null }),
       value = el('input', { value: original });
     const matches = name
       ? doc.objects.filter((o) =>
-          doc.source
+          activeSource()
             .slice(o.sourceStart, o.sourceEnd)
             .match(/\[[^\]]+\]/)?.[0]
             .slice(1, -1)
@@ -819,18 +1167,19 @@ function styleDialog() {
       {
         accept: () => {
           if (!/^[\w -]+$/.test(id.value)) throw new Error('Use letters, numbers, hyphens, or spaces.');
-          if (start !== null) changeSource(doc.source.slice(0, start) + value.value + doc.source.slice(end));
+          if (start !== null)
+            changeSource(activeSource().slice(0, start) + value.value + activeSource().slice(end));
           else {
-            const begin = doc.source.indexOf('\\begin{tikzpicture}');
+            const begin = activeSource().indexOf('\\begin{tikzpicture}');
             const pos = begin < 0 ? 0 : begin;
             changeSource(
-              doc.source.slice(0, pos) +
+              activeSource().slice(0, pos) +
                 '\\tikzset{' +
                 id.value +
                 '/.style={' +
                 value.value +
                 '}}\n' +
-                doc.source.slice(pos),
+                activeSource().slice(pos),
             );
           }
         },
@@ -842,13 +1191,13 @@ function styleDialog() {
     const start = match.index + match[0].length;
     let i = start,
       depth = 1;
-    for (; i < doc.source.length && depth; i++) {
-      if (doc.source[i] === '\\') {
+    for (; i < activeSource().length && depth; i++) {
+      if (activeSource()[i] === '\\') {
         i++;
         continue;
       }
-      if (doc.source[i] === '{') depth++;
-      if (doc.source[i] === '}') depth--;
+      if (activeSource()[i] === '{') depth++;
+      if (activeSource()[i] === '}') depth--;
     }
     if (!depth) list.append(button(match[1].trim(), () => styleForm(match[1].trim(), start, i - 1)));
   }
@@ -856,14 +1205,16 @@ function styleDialog() {
 }
 function copySelection() {
   if (!selection.length) {
-    clipboard(doc.source);
+    clipboard(activeSource());
     return;
   }
   try {
-    clipboard(selectionTikz(doc.source, doc.objects, selection));
+    clipboard(
+      selectionTikz(activeSource(), doc.objects, selection, doc.pictureIndex || 0, doc.scopeIndex ?? null),
+    );
     return;
   } catch {}
-  const snippet = doc.source;
+  const snippet = activeSource();
   const content = el(
     'div',
     { class: 'workspace-form' },
@@ -919,7 +1270,7 @@ async function exportGraphic(kind) {
     const result = await compileTikz(currentDoc.source, { assets: currentDoc.assets, output: kind });
     download(
       fileStem(currentDoc.title) + '.' + kind,
-      kind === 'svg' ? result.svg : result.pdf,
+      kind === 'svg' ? result.pages[Math.min(activePage, result.pages.length - 1)] : result.pdf,
       kind === 'svg' ? 'image/svg+xml' : 'application/pdf',
     );
     info(kind.toUpperCase() + ' downloaded');
@@ -934,8 +1285,8 @@ async function exportGraphic(kind) {
 }
 function specialized(kind) {
   const editor = kind === 'plot' ? plotEditor : diagramEditor;
-  editor(doc.source, async (source, insert) => {
-    if (insert && doc.source.trim() !== EMPTY.trim())
+  editor(activeSource(), async (source, insert) => {
+    if (insert && activeSource().trim() !== EMPTY.trim())
       await showDocument(newDocument(kind === 'plot' ? 'Plot' : 'Commutative diagram', source));
     else {
       changeSource(source);
@@ -967,6 +1318,9 @@ async function action(command, options = {}) {
         break;
       case 'new':
         await showDocument(newDocument());
+        break;
+      case 'paste-tex':
+        pasteDialog();
         break;
       case 'open':
         $('#file-input').click();
@@ -1010,7 +1364,7 @@ async function action(command, options = {}) {
         assetDialog();
         break;
       case 'export-tex':
-        download(fileStem(doc.title) + '.tex', standalone(doc.source), 'application/x-tex');
+        download(fileStem(doc.title) + '.tex', standalone(doc.source, doc.assets), 'application/x-tex');
         info('TeX downloaded');
         break;
       case 'export-svg':
@@ -1069,11 +1423,17 @@ async function action(command, options = {}) {
         break;
       case 'grid-options':
         if (specialView) break;
-        editGrid(doc.grid, canvas.getView().scale, (draft) => canvas.setGrid(draft), (next) => {
-          doc.grid = next;
-          uiPressed('grid', next.enabled);
-          requestSave();
-        }, () => canvas.setGrid(doc.grid));
+        editGrid(
+          doc.grid,
+          canvas.getView().scale,
+          (draft) => canvas.setGrid(draft),
+          (next) => {
+            doc.grid = next;
+            uiPressed('grid', next.enabled);
+            requestSave();
+          },
+          () => canvas.setGrid(doc.grid),
+        );
         break;
       case 'objects':
         setPanels('inspector', true);
@@ -1085,8 +1445,13 @@ async function action(command, options = {}) {
       case 'size':
         scaleDialog();
         break;
-      case 'diagram':
       case 'plot':
+        await openPlot();
+        break;
+      case 'plot-worksheet':
+        specialized('plot');
+        break;
+      case 'diagram':
         specialized(command);
         break;
       case 'keys':
@@ -1173,16 +1538,18 @@ area.ondrop = async (e) => {
     if (file) await openFile(file);
     else {
       const text = e.dataTransfer.getData('text/plain');
-      if (text.trim()) await showDocument(newDocument('Dropped figure', text));
+      if (text.trim()) await showDocument(imported('Dropped figure', text));
     }
   } catch (error) {
     info(error.message);
   }
 };
-const isInput = (target) => target.closest('input,textarea,select,[contenteditable=true]');
+const isInput = (target) => target?.closest?.('input,textarea,select,[contenteditable=true]');
 const objectClipboardType = 'application/x-tikz-studio-objects+json';
 function copyObjects(event) {
   if (
+    specialView ||
+    plotSession ||
     isInput(event.target) ||
     document.querySelector('dialog[open]') ||
     !selection.length ||
@@ -1193,9 +1560,15 @@ function copyObjects(event) {
   const objects = selectedObjects();
   let text;
   try {
-    text = selectionTikz(doc.source, doc.objects, selection);
+    text = selectionTikz(
+      activeSource(),
+      doc.objects,
+      selection,
+      doc.pictureIndex || 0,
+      doc.scopeIndex ?? null,
+    );
   } catch {
-    text = doc.source;
+    text = activeSource();
   }
   event.clipboardData.setData('text/plain', text);
   event.clipboardData.setData(objectClipboardType, JSON.stringify({ version: 1, objects }));
@@ -1208,7 +1581,7 @@ document.addEventListener('cut', copyObjects);
 document.addEventListener('paste', (e) => {
   if (isInput(e.target) || document.querySelector('dialog[open]')) return;
   const payload = e.clipboardData?.getData(objectClipboardType);
-  if (payload && payload.length < 16 * 1024 * 1024 && !specialView) {
+  if (payload && payload.length < 16 * 1024 * 1024 && !specialView && !plotSession) {
     try {
       const data = JSON.parse(payload);
       if (
@@ -1232,9 +1605,9 @@ document.addEventListener('paste', (e) => {
     } catch {}
   }
   const text = e.clipboardData?.getData('text/plain');
-  if (text && /\\(?:begin|draw|path|node|coordinate|fill)/.test(text)) {
+  if (text && looksLikeTeX(text)) {
     e.preventDefault();
-    showDocument(newDocument('Pasted figure', text));
+    showDocument(imported('Pasted figure', text)).catch((error) => info(error.message));
   }
 });
 document.addEventListener('keydown', (e) => {
@@ -1251,7 +1624,12 @@ document.addEventListener('keydown', (e) => {
     history(!e.shiftKey);
     return;
   }
-  if (isInput(e.target) || e.defaultPrevented) return;
+  if (plotSession && !isInput(e.target) && mod && (key === 'z' || key === 'y')) {
+    e.preventDefault();
+    history(key === 'z' && !e.shiftKey);
+    return;
+  }
+  if (isInput(e.target) || e.defaultPrevented || plotSession) return;
   let cmd;
   if (mod)
     cmd = {
@@ -1296,9 +1674,9 @@ async function initialize() {
     } catch {}
     restored = items.find((x) => x.id === last) || items[0];
   } catch {}
-  await showDocument(restored || newDocument(), !restored);
+  await showDocument(restored || newDocument(), !restored, true);
   canvas.setSnap(snap);
   uiPressed('snap', snap);
   document.documentElement.dataset.ready = 'true';
 }
-initialize().catch((e) => info('Could not open figure: ' + e.message));
+const startup = initialize().catch((e) => info('Could not open figure: ' + e.message));

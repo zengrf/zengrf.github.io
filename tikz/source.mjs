@@ -1,3 +1,6 @@
+import { maskTex as masked, prepareTeX, tikzPictures, tikzScopes } from './tex-import.mjs';
+import { maskTex as maskStructure } from './plot-tex.mjs';
+
 /* Editable TikZ is a deliberately conservative subset. Every editable object
  * remembers its command and the ranges of its independent source fields. The
  * surrounding document (including user macros and unrecognized commands) is
@@ -45,9 +48,6 @@ function fmt(n) {
 function cm(token) {
   const m = LENGTH.exec(token.trim());
   return m ? Number(m[1]) * FACTORS[m[2] || 'cm'] : NaN;
-}
-function masked(text) {
-  return text.replace(/\\[%\\]|%[^\n]*/g, (value) => (value[0] === '%' ? ' '.repeat(value.length) : value));
 }
 function whitespace(text, at) {
   while (at < text.length && /\s/.test(text[at])) at++;
@@ -424,8 +424,82 @@ function endEnv(text, at, name) {
   return text.length;
 }
 const geometryTransform =
-  /(?:^|,)\s*(?:x|y|scale|xscale|yscale|shift|cm|rotate|rotate around|xshift|yshift)\s*=/;
-export function parseTikz(source, previousObjects = []) {
+  /(?:^|,)\s*(?:\/tikz\/)?(?:x|y|scale|scale around|xscale|yscale|shift|cm|rotate|rotate around|xshift|yshift|xslant|yslant|transform canvas)\s*=/;
+
+// Literal inline pictures share the source offsets used by environment pictures.
+// Keep nested macro arguments, picture bodies, comments and verbatim text opaque.
+export function editablePictures(source) {
+  const environments = tikzPictures(source);
+  if (!source.includes('\\tikz')) return environments;
+  const text = maskStructure(source),
+    pictures = [...environments];
+  const tokens = /\\[a-zA-Z@]+|\\[\s\S]|[{}]/g;
+  let depth = 0,
+    env = 0,
+    token;
+  while ((token = tokens.exec(text))) {
+    if (environments[env]?.start === token.index) {
+      tokens.lastIndex = environments[env++].end;
+      continue;
+    }
+    if (token[0] === '{') depth++;
+    else if (token[0] === '}') depth = Math.max(0, depth - 1);
+    else if (!depth && /^\\(?:def|gdef|edef|xdef)$/.test(token[0])) {
+      const open = text.indexOf('{', tokens.lastIndex);
+      const definition = readGroup(text, open, '{', '}');
+      if (definition) tokens.lastIndex = definition.end;
+    } else if (!depth && token[0] === '\\let') {
+      const binding = /^\s*(?:\\[a-zA-Z@]+|\\[\s\S]|[^\s])\s*=?\s*(?:\\[a-zA-Z@]+|\\[\s\S]|[^\s])/.exec(
+        text.slice(tokens.lastIndex),
+      );
+      if (binding) tokens.lastIndex += binding[0].length;
+    } else if (
+      !depth &&
+      /^\\(?:string|noexpand|meaning|show|ifdefined|newcommand|renewcommand|providecommand|DeclareRobustCommand)$/.test(
+        token[0],
+      )
+    ) {
+      const next = whitespace(text, tokens.lastIndex);
+      const control = /^\\(?:[A-Za-z@]+|[\s\S])/.exec(text.slice(next));
+      if (control) tokens.lastIndex = next + control[0].length;
+    } else if (!depth && token[0] === '\\tikz') {
+      const optionsAt = whitespace(text, tokens.lastIndex);
+      const options = readGroup(text, optionsAt, '[', ']');
+      const at = whitespace(text, options?.end ?? optionsAt);
+      const block = readGroup(text, at, '{', '}');
+      let body = at,
+        end,
+        complete = true,
+        inline;
+      if (block) {
+        body = at + 1;
+        end = block.end - 1;
+        tokens.lastIndex = block.end;
+        inline = 'braced';
+      } else {
+        inline = COMMAND.test(text.slice(at)) ? 'single' : 'opaque';
+        end = text[at] === '{' || text[at] === '[' ? -1 : endOfStatement(text, at);
+        if (end < 0) {
+          end = text.length;
+          complete = false;
+          inline = 'opaque';
+        }
+        tokens.lastIndex = end;
+      }
+      pictures.push({
+        start: token.index,
+        body,
+        end,
+        complete,
+        inline,
+        optionsStart: options?.start,
+      });
+    }
+  }
+  return pictures.sort((a, b) => a.start - b.start);
+}
+
+export function parseTikz(source, previousObjects = [], pictureIndex = 0, scopeIndex = null) {
   const text = masked(source),
     objects = [],
     preserved = [],
@@ -455,7 +529,10 @@ export function parseTikz(source, previousObjects = []) {
     }
   }
   if (braceDepth > 0) issue(text.length, 'An opening brace is missing its closing brace.');
-  const picture = /\\begin\s*\{tikzpicture\}/.exec(text);
+  const pictures = editablePictures(source);
+  const parent = pictures[pictureIndex] || pictures[0];
+  const picture =
+    scopeIndex >= 0 && scopeIndex !== null ? tikzScopes(source, parent)[scopeIndex] || parent : parent;
   let start = 0,
     end = text.length;
   const namedStyles = new Map();
@@ -465,17 +542,29 @@ export function parseTikz(source, previousObjects = []) {
     if (g) namedStyles.set(match[1].trim(), optItems(g.body));
   }
   if (picture) {
-    start = picture.index + picture[0].length;
-    const opts = readGroup(text, whitespace(text, start), '[', ']');
-    if (opts) {
-      start = opts.end;
-      defaults = optItems(opts.body).filter((k) => !k.includes('/.style'));
+    start = picture.body;
+    if (picture.inline === 'opaque') {
+      info(picture.start, picture.end, 'source-only inline picture');
+      if (!picture.complete) issue(start, 'Finish the inline TikZ group or path in Source.');
+      return { objects, preserved, diagnostics };
     }
-    const found = text.indexOf('\\end{tikzpicture}', start);
-    if (found < 0) issue(start, 'Missing \\end{tikzpicture}.');
-    else end = found;
-    if (opts && geometryTransform.test(opts.body)) {
-      info(start, end, 'transformed picture');
+    const opts = readGroup(text, picture.inline ? picture.optionsStart : whitespace(text, start), '[', ']');
+    if (opts) {
+      if (!picture.inline) start = opts.end;
+      defaults = optItems(opts.body).filter(
+        (k) => !k.includes('/.style') && !(scopeIndex !== null && geometryTransform.test(k)),
+      );
+    }
+    if (!picture.complete) issue(start, 'Missing \\end{tikzpicture}.');
+    end = picture.end;
+    if (
+      scopeIndex === null &&
+      defaults.some(
+        (k) =>
+          geometryTransform.test(k) || namedStyles.get(k)?.some((style) => geometryTransform.test(style)),
+      )
+    ) {
+      info(picture.start, end, 'transformed picture');
       return { objects, preserved, diagnostics };
     }
     if (start > 0) info(0, start, 'preamble');
@@ -793,8 +882,8 @@ function editedCommand(raw, prev, next, all, names) {
   }
   return replaceFields(raw, edits);
 }
-export function updateTikz(source, previousObjects, nextObjects) {
-  const actual = parseTikz(source, previousObjects),
+export function updateTikz(source, previousObjects, nextObjects, pictureIndex = 0, scopeIndex = null) {
+  const actual = parseTikz(source, previousObjects, pictureIndex, scopeIndex),
     nextById = new Map(nextObjects.map((o) => [o.id, o]));
   const prevById = new Map(previousObjects.map((o) => [o.id, o])),
     edits = [],
@@ -810,18 +899,39 @@ export function updateTikz(source, previousObjects, nextObjects) {
   }
   const existing = new Set(actual.objects.map((o) => o.id)),
     added = nextObjects.filter((o) => !existing.has(o.id));
-  if (added.length) {
-    let at = masked(source).indexOf('\\end{tikzpicture}');
-    if (at < 0) at = source.length;
-    const separator = at === 0 || source[at - 1] === '\n' ? '' : '\n';
-    let addition = separator;
-    for (const o of added) {
-      const start = addition.length;
-      addition += serialize(o, nextObjects);
-      surviving.push({ id: o.id, additionOffset: start, additionLength: addition.length - start });
-      addition += '\n';
+  if (added.length || (actual.objects.length && !nextObjects.length)) {
+    const pictures = editablePictures(source);
+    const parent = pictures[pictureIndex] || pictures[0];
+    const scope = Number.isInteger(scopeIndex) && scopeIndex >= 0 && tikzScopes(source, parent)[scopeIndex];
+    const picture = scope || parent;
+    if (picture?.inline === 'opaque') throw new Error('Edit this source-only inline path in Source.');
+    if (added.length && picture?.inline && actual.preserved.some((p) => p.kind === 'transformed picture')) {
+      throw new Error('Edit the transformed inline picture in Source.');
     }
-    edits.push({ start: at, end: at, value: addition, addition: true });
+    // A single-path invocation consumes its semicolon. Adding a second path or
+    // removing its only path requires a group so surrounding prose stays outside.
+    if (picture?.inline === 'single') {
+      if (!actual.objects.length) throw new Error('Edit this source-only inline path in Source.');
+      const braced =
+        source.slice(0, picture.body) +
+        '{' +
+        source.slice(picture.body, picture.end) +
+        '}' +
+        source.slice(picture.end);
+      return updateTikz(braced, previousObjects, nextObjects, pictureIndex, scopeIndex);
+    }
+    if (added.length) {
+      const at = picture?.end ?? source.length;
+      const separator = at === 0 || source[at - 1] === '\n' ? '' : '\n';
+      let addition = separator;
+      for (const o of added) {
+        const start = addition.length;
+        addition += serialize(o, nextObjects);
+        surviving.push({ id: o.id, additionOffset: start, additionLength: addition.length - start });
+        addition += '\n';
+      }
+      edits.push({ start: at, end: at, value: addition, addition: true });
+    }
   }
   // Place reordered commands into the existing command slots. Other source
   // (comments, shared styles, and whitespace) remains in its original slot.
@@ -867,45 +977,16 @@ export function updateTikz(source, previousObjects, nextObjects) {
   recentIds.set(result, hints);
   return result;
 }
-export function standalone(source) {
-  if (/\\documentclass\b/.test(masked(source))) return source;
-  const body = source.trim();
-  const picture = /\\begin\s*\{(?:tikzpicture|tikzcd|axis)\}/.test(masked(body));
-  const hasAxisOnly = /\\begin\s*\{axis\}/.test(body) && !body.includes('\\begin{tikzpicture}');
-  const packages = ['\\usepackage{tikz}', '\\usepackage{amsmath,amssymb}'];
-  if (/\\begin\s*\{tikzcd\}/.test(body)) packages.push('\\usepackage{tikz-cd}');
-  if (/\\(?:begin\s*\{(?:axis|loglogaxis|semilogxaxis|semilogyaxis)\}|addplot|pgfplots)/.test(body))
-    packages.push('\\usepackage{pgfplots}', '\\pgfplotsset{compat=1.17}');
-  const libs = [];
-  if (/\$\(|tangent cs:|!.*!/.test(body)) libs.push('calc');
-  if (/name intersections|name path/.test(body)) libs.push('intersections');
-  if (/(?:Stealth|Latex)/.test(body)) libs.push('arrows.meta');
-  if (/(?:above|right|below|left)\s*=.*\bof\b/.test(body)) libs.push('positioning');
-  if (libs.length) packages.push('\\usetikzlibrary{' + libs.join(',') + '}');
-  // Preamble-only lines pasted alongside an environment belong before document.
-  const preamble = [],
-    lines = body.split('\n');
-  while (lines.length && /^\s*(?:\\(?:usepackage|usetikzlibrary|usepgfplotslibrary)\b|%|$)/.test(lines[0]))
-    preamble.push(lines.shift());
-  const content = lines.join('\n');
-  const figure = picture && !hasAxisOnly ? content : `\\begin{tikzpicture}\n${content}\n\\end{tikzpicture}`;
-  return [
-    '\\documentclass[border=2pt]{standalone}',
-    ...packages,
-    ...preamble,
-    '\\begin{document}',
-    figure,
-    '\\end{document}',
-    '',
-  ].join('\n');
+export function standalone(source, assets) {
+  return prepareTeX(source, assets).document;
 }
 
 /** Copy editable commands, their named dependencies and the original preamble.
  * An unknown generating command may refer to any node. Ask the caller to offer
  * the whole figure in that case instead of quietly breaking the selection.
  */
-export function selectionTikz(source, objects, ids) {
-  const parsed = parseTikz(source, objects),
+export function selectionTikz(source, objects, ids, pictureIndex = 0, scopeIndex = null) {
+  const parsed = parseTikz(source, objects, pictureIndex, scopeIndex),
     include = new Set(ids);
   if (!include.size) throw new Error('Select an object to copy.');
   for (const row of parsed.preserved) {

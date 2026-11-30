@@ -15,6 +15,16 @@ const bundles = [
 ];
 let enginePromise;
 
+async function loadEngine() {
+  try {
+    return await initialize();
+  } catch (error) {
+    if (!/fetch|network|load the local TeX packages/i.test(error.message)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return initialize();
+  }
+}
+
 async function initialize() {
   const response = await fetch(new URL('texmf.pack.gz', engineUrl));
   if (!response.ok) throw new Error('Could not load the local TeX packages.');
@@ -58,9 +68,20 @@ async function initialize() {
   });
 }
 
+// pdfTeX reports a line relative to its current input. Its transcript records
+// opened files with parentheses, including a nested input still open at '!'.
+function diagnosticFile(log, assets) {
+  const before = (log || '').split(/^! /m, 1)[0];
+  const stack = [];
+  for (const m of before.matchAll(/\((?:"([^"]+)"|([^\s()]+))?|\)/g)) {
+    if (m[0] === ')') stack.pop();
+    else stack.push((m[1] || m[2] || '').replace(/^(?:\.\/|\/work\/)/, ''));
+  }
+  return stack.reverse().find((name) => Object.hasOwn(assets, name)) || '';
+}
 self.onmessage = async ({ data }) => {
   try {
-    enginePromise ??= initialize();
+    enginePromise ??= loadEngine();
     const engine = await enginePromise;
     let result;
     // Each TeX invocation has a fresh working directory, but MetaPost keeps
@@ -68,7 +89,10 @@ self.onmessage = async ({ data }) => {
     try {
       const bitmaps = data.output === 'svg' && bitmapFiles(data.assets);
       const document = bitmaps ? '\\PassOptionsToPackage{dvisvgm}{graphics}' + data.document : data.document;
+      let jobName = 'doc';
+      while (Object.keys(data.assets).some((name) => name.startsWith(jobName + '.'))) jobName += '_';
       result = await engine.latex(document, {
+        jobName,
         engine: 'latex',
         output: data.output,
         files: bitmaps || data.assets,
@@ -87,6 +111,7 @@ self.onmessage = async ({ data }) => {
         id: data.id,
         error: issue?.message || result.texLog?.match(/^! (.+)/m)?.[1] || 'TeX produced no figure.',
         line: issue?.line,
+        file: diagnosticFile(result.texLog, data.assets),
         log: result.texLog,
       });
       return;
@@ -94,7 +119,7 @@ self.onmessage = async ({ data }) => {
     self.postMessage(
       {
         id: data.id,
-        svg: result.pages?.[0],
+        pages: result.pages,
         pdf: result.pdf,
         log: result.texLog,
         diagnostics: result.diagnostics,

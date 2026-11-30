@@ -1,5 +1,5 @@
 import { embeddedBitmap } from './compiler-raster.mjs';
-import { standalone } from './source.mjs';
+import { prepareTeX } from './tex-import.mjs';
 
 let worker,
   active,
@@ -73,7 +73,7 @@ export function compileTikz(source, { signal, assets = {}, output = 'svg' } = {}
     stop();
     settle(new DOMException('Superseded by another compilation', 'AbortError'));
   }
-  const document = standalone(source),
+  const { document, lineMap } = prepareTeX(source, assets),
     cacheKey = output === 'svg' && !Object.keys(assets).length ? document : null;
   if (cacheKey && cached.has(cacheKey)) return Promise.resolve(cached.get(cacheKey));
   if (!worker) {
@@ -86,14 +86,16 @@ export function compileTikz(source, { signal, assets = {}, output = 'svg' } = {}
       if (!active || active.id !== data.id) return;
       if (data.error) {
         const error = new Error(data.error);
-        error.line = data.line ? Math.max(1, data.line - active.lineOffset) : undefined;
+        error.file = data.file && Object.hasOwn(active.assets, data.file) ? data.file : '';
+        error.line = data.line && (active.lineMap && !error.file ? active.lineMap[data.line - 1] : data.line);
         error.log = data.log;
         settle(error);
         return;
       }
       try {
-        const result = { ...data, svg: data.svg ? staticSvg(data.svg, active.assets) : undefined };
-        if (active.cacheKey && result.svg?.length < 1_000_000) {
+        const pages = data.pages?.map((svg) => staticSvg(svg, active.assets));
+        const result = { ...data, pages, svg: pages?.[0] };
+        if (active.cacheKey && pages && pages.reduce((sum, page) => sum + page.length, 0) < 1_000_000) {
           if (cached.size >= 4) cached.delete(cached.keys().next().value);
           cached.set(active.cacheKey, result);
         }
@@ -113,7 +115,6 @@ export function compileTikz(source, { signal, assets = {}, output = 'svg' } = {}
       stop();
       settle(new Error('Compilation exceeded the one-minute limit. The source is still available.'));
     }, 60_000);
-    const sourceAt = document.indexOf(source);
     active = {
       id,
       resolve,
@@ -123,7 +124,7 @@ export function compileTikz(source, { signal, assets = {}, output = 'svg' } = {}
       signal,
       cacheKey,
       assets,
-      lineOffset: sourceAt < 0 ? 0 : document.slice(0, sourceAt).split('\n').length - 1,
+      lineMap,
     };
     signal?.addEventListener('abort', abort, { once: true });
     try {

@@ -346,3 +346,14 @@ h1 { margin: 0; color: #f1dfba; font: 600 clamp(26px, 2.6vw, 38px)/1 var(--displ
   .view-controls .view-button { min-width: 28px; }
   .view-controls .settings-chevron { min-width: 21px; }
 }
+
+.plot-host { position:absolute; z-index:2; inset:4px; overflow:hidden; background:var(--sheet); }
+.workbench.in-plot .tool-rail, .workbench.in-plot .canvas-controls { display:none; }
+.studio:has(.in-plot) .view-controls { visibility:hidden; }
+.canvas-controls select, .page-picker select { font:inherit; color:var(--ink); background:var(--field); border:1px solid var(--rule); padding:4px; border-radius:3px; }
+.compiled-board:has(.page-picker) { grid-template-rows:minmax(0,1fr) auto auto; }
+.page-picker { display:flex; justify-content:center; padding:3px; }
+.workspace-form > textarea[aria-label="TeX to import"] { width:100%; min-height:155px; font-family:var(--mono),monospace; }
+@media(max-width:500px){ .canvas-controls:has(select:not([hidden])) { flex-wrap:wrap; } }
+
+#source-panel > select { width: 100%; padding: 6px 10px; border: 0; border-bottom: 1px solid var(--rule); background: var(--field); color: var(--ink); }
