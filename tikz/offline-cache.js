@@ -15,22 +15,24 @@ self.TIKZ_CACHE = {
     "../slides/kiwari-starter/lib/fonts/font-3.ttf": "sha256-k0qpMrS8GnXYg/fD1NW7yCeOXn/MltVEC7/9YQUM+Vg=",
     "../slides/kiwari-starter/lib/fonts/font-4.ttf": "sha256-tTat+g9XRs+9FI2KGmaVQDZu3vLIXEtJRQeYoDe9kow=",
     "../slides/kiwari-starter/lib/fonts.css": "sha256-rIH4taoL2ZyfMIqvvuuUGNmxUlsWwqm/D1NweUeZxSc=",
-    "app.mjs": "sha256-+CTSmxetuLtPSqTkX4tKHEl7U2IJ3R9g5NFwaVQU/sU=",
-    "canvas-render.mjs": "sha256-c+qaP/flilcYZyh5rQM0weqfb439EckjWHal2G0W/74=",
-    "canvas.mjs": "sha256-kjyvm575BzJswyZ7kIfga1HzWsDxjubsHPIjg04Z3OU=",
-    "commands.mjs": "sha256-iynOy3XkW5LBiIW9v2jdNraTf5OAyr+Qc9eNcx0jhIw=",
-    "documents.mjs": "sha256-nA/kMuYJSbPnTuZa/T1poXnL0H28MvVirdidfzLgOMY=",
+    "app.mjs": "sha256-73pg9nJM5296pyYsQ2kZgykA17aXdSNZbhJaV4RjFWM=",
+    "canvas-render.mjs": "sha256-UFknqzbhTej5k18+SnolEJdxntU5d2Xd+SFYY1AeZmE=",
+    "canvas.mjs": "sha256-kMv60/m2s0vlbaDlIB8jyAuGqQ8WD2Kt0cJEifWrwi0=",
+    "commands.mjs": "sha256-NDQhCsu54I6A3c+yNZDjaVn504T6UoIskiT58lCko4s=",
+    "documents.mjs": "sha256-9waohPr3sA9jBPPxKgmkP/VmokzNX12fOjc/CUzsRsE=",
     "dom.mjs": "sha256-fvO5IqycMX2RYrp15rnwJk2M6Qytj1cPkrDpQdTBHog=",
-    "editor.css": "sha256-ovHASYshvpQZqMuO6wKMRR2KG+m6SKFlJTjGE71NZm8=",
+    "editor.css": "sha256-i3ljhEzNBS87A8XMrWXya1j7HUfKNE9ZiIj0AE2nHVk=",
     "geometry.mjs": "sha256-1puEhYH4HeHnj9bgv0d2uXb2C4th+Yt9TennoqhUjGg=",
-    "index.html": "sha256-hssmdSk8tpZTSNkmvcjarBqZBQTdSHwijxQch5vBFgw=",
+    "grid-dialog.mjs": "sha256-piOuyle0QtcpxEayXWx35s0KJ5HQ9oR4vbVzi+Zz1uk=",
+    "grid.mjs": "sha256-4s8WjCZ+6jM+ZCjHKdDJgiWTuup4FRNNxAkVNyK3F78=",
+    "index.html": "sha256-vVGnJVqwu1SOOrrJyW1772pb5ynIhNYr0Rif/ULoL0U=",
     "inspector.mjs": "sha256-Y/1lTNQkYfe0zN6E9zSb1xfr3+HRYoMl6uwD6GfM2kk=",
     "lib/fflate.mjs": "sha256-jMH2h+AVnpd63ba4XidNvRHmIs8VH0/Le4XUliLqQ+c=",
     "math-labels.mjs": "sha256-iE083sqTtnGJal78Dc5INwjtUcyNNtW3QFcfeOYoSKg=",
     "offline.js": "sha256-YG32qHI30Vkc75zNRIGPeb7Hdp/FgzKCBctQhST8XIk=",
-    "snapping.mjs": "sha256-TTNUwFGMS7vf7wBMrMp/lYuCDaoL2m2HXaasfGVWhHI=",
+    "snapping.mjs": "sha256-2eD3kpyGthCyYiwptCDJt07WBJe6Je1C/Q3CCK60xZE=",
     "source.mjs": "sha256-XDWNTyaOcsdqpZdF/y1WM/JeRwnCw0vl9g6cx0yyOQA=",
-    "specialists.mjs": "sha256-AIArng/IQX8Tues45eaOSPe2079b5PbHfJr4Xrv44D8="
+    "specialists.mjs": "sha256-OcWJcFGh4Tll0PL0947fUDXrMEG+NeAikW+yHuntB/I="
   },
   "compiler": {
     "compiler-raster.mjs": "sha256-j1IYW6sfvSLNANFdkvb9vD9cOFijnMqre1EEVzhDlWA=",
@@ -67,5 +69,5 @@ self.TIKZ_CACHE = {
     "tex-engine/vfs/lazyfs.js": "sha256-LEi77Nb+2nDBjuKBLGohgjLXdszDOmU6CvBzZ7a5Rko=",
     "tex-engine/worker.js": "sha256-WvSkEJ+b2nQSCYaTqWXNrShji+VFN+ehNEwMpScEgZc="
   },
-  "version": "41b2a9b9004d6039"
+  "version": "40cf502c51ff4d48"
 };

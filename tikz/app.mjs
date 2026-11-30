@@ -1,4 +1,6 @@
 import { createCanvas } from './canvas.mjs';
+import { normalizeGrid } from './grid.mjs';
+import { editGrid } from './grid-dialog.mjs';
 import { parseTikz, updateTikz, standalone, selectionTikz } from './source.mjs';
 import { drawInspector } from './inspector.mjs';
 import { renderLabel, onLabelsReady } from './math-labels.mjs';
@@ -17,6 +19,7 @@ import { el, button, field, modal } from './dom.mjs';
 import {
   squareExample,
   plotExample,
+  nodalCubicExample,
   geometryExample,
   diagramEditor,
   plotEditor,
@@ -34,8 +37,7 @@ let doc = newDocument(),
   diagnostics = [],
   preserved = [],
   tool = 'select',
-  snap = true,
-  grid = true;
+  snap = true;
 let undo = [],
   redo = [],
   sourceTyping = false,
@@ -446,6 +448,9 @@ async function showDocument(next, save = true) {
   initialized = false;
   cancelPreview();
   doc = next;
+  doc.grid = normalizeGrid(doc.grid);
+  canvas.setGrid(doc.grid);
+  uiPressed('grid', doc.grid.enabled);
   selection = [];
   undo = [];
   redo = [];
@@ -605,7 +610,7 @@ function refreshBackground() {
   }
   for (const b of drawingTools) b.disabled = specialView && b.dataset.tool !== 'select';
   for (const b of document.querySelectorAll(
-    '[data-action="snap"],[data-action="snap-options"],[data-action="grid"]',
+    '[data-action="snap"],[data-action="snap-options"],[data-action="grid"],[data-action="grid-options"]',
   ))
     b.disabled = specialView;
   if (!specialView && initialized)
@@ -669,6 +674,7 @@ function examples() {
     ['Tangent circles', geometryExample],
     ['Commutative square', squareExample],
     ['Parabola', plotExample],
+    ['Nodal cubic', nodalCubicExample],
   ];
   const list = el('div', { class: 'file-list' });
   const box = modal('Examples', list);
@@ -1055,9 +1061,19 @@ async function action(command, options = {}) {
         break;
       }
       case 'grid':
-        grid = !grid;
-        canvas.setGrid(grid);
-        uiPressed(command, grid);
+        if (specialView) break;
+        doc.grid.enabled = !doc.grid.enabled;
+        canvas.setGrid(doc.grid);
+        uiPressed(command, doc.grid.enabled);
+        requestSave();
+        break;
+      case 'grid-options':
+        if (specialView) break;
+        editGrid(doc.grid, canvas.getView().scale, (draft) => canvas.setGrid(draft), (next) => {
+          doc.grid = next;
+          uiPressed('grid', next.enabled);
+          requestSave();
+        }, () => canvas.setGrid(doc.grid));
         break;
       case 'objects':
         setPanels('inspector', true);
@@ -1282,9 +1298,7 @@ async function initialize() {
   } catch {}
   await showDocument(restored || newDocument(), !restored);
   canvas.setSnap(snap);
-  canvas.setGrid(grid);
   uiPressed('snap', snap);
-  uiPressed('grid', grid);
   document.documentElement.dataset.ready = 'true';
 }
 initialize().catch((e) => info('Could not open figure: ' + e.message));

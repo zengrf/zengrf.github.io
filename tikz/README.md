@@ -6,6 +6,8 @@ Drag with the arrow or shape tools, double-click a label to edit its LaTeX, and 
 
 The magnet toggles snapping. Its chevron lets you choose geometry, alignment guides, and grid points separately. Hold Alt while dragging to suppress snapping, or press `]` to cycle between nearby targets. Space-drag pans. Escape cancels a gesture. For a measured segment, choose Exact segment in Actions or start a line and press Tab. Length accepts cm, mm, in, or pt.
 
+**Grid** toggles drafting guides. Open the chevron beside it to choose square, equilateral triangular, regular hexagonal, or dotted paper. Set the cell side (or dot spacing) in millimeters, the line weight (or dot radius) in screen pixels, and the opacity. A hexagon's size is its side length. Its six corners are snap targets. Panning and zooming preserve the lattice origin and its physical dimensions. If the spacing falls below four screen pixels, zoom in to reveal the grid and its snap targets. The settings travel with the local draft and project ZIP. TeX, SVG, and PDF exports contain the figure itself. For a grid printed with a plot, use **Edit plot → Axes and scale → Grid**.
+
 To construct common tangents, draw two circles and Shift-click to select both. Choose **Common tangents** in the inspector, then drag a circle to see the construction follow it. File → Save project downloads a ZIP containing the original TeX source, a compilable standalone document, attachment files, and editor metadata.
 
 The editor uses IndexedDB for local drafts. Browser storage is specific to a browser and site. Use project ZIPs to move between devices and for independent backups. A second tab writing a stale draft creates a recovered copy.

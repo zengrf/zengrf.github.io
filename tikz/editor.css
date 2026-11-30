@@ -325,8 +325,8 @@ h1 { margin: 0; color: #f1dfba; font: 600 clamp(26px, 2.6vw, 38px)/1 var(--displ
 .shortcut-list { display: grid; grid-template-columns: auto 1fr; gap: 9px 15px; margin: 0; padding: 15px; font-size: 13px; }
 .shortcut-list dt { color: var(--accent); }
 .shortcut-list dd { margin: 0; }
-.view-controls .snap-options { min-width: 24px; min-height: 34px; margin-left: -2px; padding: 4px 3px; }
-.snap-options .icon { width: 12px; }
+.view-controls .settings-chevron { min-width: 24px; min-height: 34px; margin-left: -2px; padding: 4px 3px; }
+.settings-chevron .icon { width: 12px; }
 #compile-status { padding: 6px 12px; font: 12px/1.4 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
 #compile-status:empty { display: none; }
 .compiled-tools [role='alert'], .compiled-board[data-stale='true'] .compiled-tools [role='status'] { align-self: center; font: 12px var(--sans); color: var(--accent); background: var(--field); padding: 5px 7px; border-left: 2px solid var(--accent); }
@@ -335,3 +335,14 @@ h1 { margin: 0; color: #f1dfba; font: 600 clamp(26px, 2.6vw, 38px)/1 var(--displ
 .inline-label input, .inline-label select { max-width: 100%; min-width: 0; border: 1px solid var(--rule); background: #fffdf8; padding: 4px; font-size: 13px; }
 .inline-label input { width: 1px; flex: 1; font-family: var(--mono); }
 .inline-label button { background: var(--selected); padding: 4px; color: var(--accent); }
+
+.grid-form > svg { display: block; width: 100%; height: 76px; border: 1px solid var(--rule); border-radius: 3px; background: var(--sheet); }
+.grid-form .grid-opacity { display: flex; align-items: center; gap: 6px; }
+.grid-opacity .field { flex: 1; }
+.grid-opacity input[type=range] { padding: 0; accent-color: var(--accent); }
+.grid-opacity output { min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; }
+.grid-note { display: block; margin: 5px 0 10px; color: var(--muted); }
+@media (max-width: 360px) {
+  .view-controls .view-button { min-width: 28px; }
+  .view-controls .settings-chevron { min-width: 21px; }
+}

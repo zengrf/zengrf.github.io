@@ -25,6 +25,7 @@ import {
   resolveRelations,
 } from './geometry.mjs';
 import { pointCandidates, snapTranslation } from './snapping.mjs';
+import { normalizeGrid, visibleGrid, nearestGridVertex } from './grid.mjs';
 import { createRenderer, handles, CSS_PER_CM } from './canvas-render.mjs';
 
 const DRAW_TOOLS = new Set([
@@ -198,7 +199,7 @@ export function createCanvas(svg, callbacks = {}) {
     selected = new Set(),
     tool = 'select',
     snapEnabled = true,
-    grid = false,
+    grid = normalizeGrid(false),
     paperWidth = 14,
     view = { cx: 0, cy: 0, scale: CSS_PER_CM };
   let interaction = null,
@@ -388,7 +389,7 @@ export function createCanvas(svg, callbacks = {}) {
       p,
       tol * 1.6,
       from,
-      grid && snapOptions.grid,
+      snapOptions.grid && visibleGrid(grid, view.scale) ? grid : null,
     );
     const nearby = candidates.filter((candidate) => candidate.d <= tol);
     if (!nearby.length) cycleIndex = 0;
@@ -511,6 +512,13 @@ export function createCanvas(svg, callbacks = {}) {
       delta = add(delta, align.delta);
       snap = align.snap;
       guides = align.guides;
+      if (!snap && !e.shiftKey && snapOptions.grid && visibleGrid(grid, view.scale)) {
+        const vertex = nearestGridVertex(primary, grid);
+        if (distance(primary, vertex) <= (g.touch ? 14 : 8) / view.scale) {
+          delta = add(delta, sub(vertex, primary));
+          snap = { ...vertex, kind: 'Grid' };
+        }
+      }
     }
     for (const o of chosen) {
       for (const key of ['startRef', 'endRef', 'anchorRef']) {
@@ -847,7 +855,8 @@ export function createCanvas(svg, callbacks = {}) {
       return true;
     }
     if (name === 'grid') {
-      grid = options.enabled ?? !grid;
+      grid = { ...grid, enabled: options.enabled ?? !grid.enabled };
+      clearGuides();
       redraw();
       return true;
     }
@@ -1237,7 +1246,8 @@ export function createCanvas(svg, callbacks = {}) {
       redraw();
     },
     setGrid(value) {
-      grid = Boolean(value);
+      grid = typeof value === 'boolean' ? { ...grid, enabled: value } : normalizeGrid(value);
+      clearGuides();
       redraw();
     },
     setPaperWidth(value) {

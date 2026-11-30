@@ -188,7 +188,7 @@ try {
   await page('Page.navigate', { url });
   await checkPage(
     'blank editor',
-    "document.documentElement.dataset.ready==='true' && !document.querySelector('#empty-state').hidden",
+    "document.documentElement?.dataset.ready==='true' && !document.querySelector('#empty-state').hidden",
   );
   await click('examples');
   await evaluate(
@@ -200,8 +200,26 @@ try {
   );
   console.log('PASS blank editor and built-in example');
 
-  await click('source');
   const original = await evaluate("document.querySelector('#source').value");
+  async function gridControls() {
+    const form = document.querySelector('dialog[open] .grid-form');
+    const [spacing, weight] = form.querySelectorAll('input[type=number]');
+    return [form.querySelector('select').value, spacing.valueAsNumber, weight.valueAsNumber, form.querySelector('input[type=range]').valueAsNumber];
+  }
+  const gridValues = '(' + gridControls.toString() + ')()';
+  const expectedGrid = ['hexagon', 7.5, 1.25, 60];
+  await click('grid-options');
+  await evaluate(`(() => {
+    const form = document.querySelector('.grid-form');
+    const [spacing, weight] = form.querySelectorAll('input[type=number]');
+    form.querySelector('select').value = 'hexagon';
+    spacing.value = 7.5; weight.value = 1.25; form.querySelector('input[type=range]').value = 60;
+    weight.dispatchEvent(new Event('input', {bubbles:true}));
+    form.parentElement.querySelector('button.primary').click();
+  })()`);
+  await checkPage('applied grid', "!document.querySelector('dialog[open]')");
+  assert.equal(await evaluate("document.querySelector('#source').value"), original);
+  await click('source');
   const edited = '% browser smoke test\n' + original;
   await evaluate(
     "(()=>{const t=document.querySelector('#source');t.value=" +
@@ -222,10 +240,13 @@ try {
     'restored source',
     'performance.timeOrigin!==' +
       previousOrigin +
-      " && document.documentElement.dataset.ready==='true' && document.querySelector('#source').value===" +
+      " && document.documentElement?.dataset.ready==='true' && document.querySelector('#source').value===" +
       expected,
   );
   console.log('PASS edited source and restored draft');
+  await click('grid-options');
+  assert.deepEqual(await evaluate(gridValues), expectedGrid);
+  await evaluate("document.querySelector('dialog[open]').close()");
 
   const svg = await readFile(await download('export-svg', '.svg'), 'utf8');
   assert.match(svg, /<svg\b/);
@@ -257,6 +278,10 @@ try {
   );
   assert.deepEqual(await evaluate('pageErrors'), []);
   console.log('PASS project ZIP round trip');
+  await click('grid-options');
+  assert.deepEqual(await evaluate(gridValues), expectedGrid);
+  await evaluate("document.querySelector('dialog[open]').close()");
+  console.log('PASS drafting grid persists in drafts and project ZIP without changing TikZ');
 
   async function checkCompilerIsolation() {
     const { compileTikz } = await import('./compiler.mjs');

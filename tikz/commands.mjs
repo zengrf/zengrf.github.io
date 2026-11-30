@@ -29,6 +29,7 @@ export const commands = [
   ['cycle-under', 'Select underneath', 'overlapping'],
   ['snap', 'Snap to geometry', 'magnet align'],
   ['grid', 'Show grid'],
+  ['grid-options', 'Grid settings', 'background spacing thickness width opacity square triangular hexagonal honeycomb dots'],
   ['fit', 'Fit figure'],
   ['actual-size', 'Actual size'],
   ['fit-selection', 'Fit selection'],

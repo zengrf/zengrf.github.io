@@ -1,3 +1,4 @@
+import { defaultGrid, nearestGridVertex } from './grid.mjs';
 import {
   add,
   sub,
@@ -80,8 +81,8 @@ export function pointCandidates(objects, p, tolerance, from, grid) {
           intersection: { type: 'intersection', a: local[i].id, b: local[j].id, branch },
         });
     }
-  if (grid) {
-    offer({ x: Math.round(p.x / 0.25) * 0.25, y: Math.round(p.y / 0.25) * 0.25 }, 'Grid', 7);
+  if (grid && grid.enabled !== false) {
+    offer(nearestGridVertex(p, grid === true ? defaultGrid : grid), 'Grid', 7);
   }
   return found.sort((a, b) => a.priority - b.priority || a.d - b.d);
 }

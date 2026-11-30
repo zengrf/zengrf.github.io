@@ -17,6 +17,20 @@ export const plotExample = [
   '\\end{tikzpicture}',
   '',
 ].join('\n');
+// y² = x²(x + 1). The parameter values -1 and 1 meet at the origin.
+export const nodalCubicExample = [
+  '\\begin{tikzpicture}',
+  '\\begin{axis}[width=8cm, height=7cm, axis equal image, axis lines=middle,',
+  '  xmin=-1.2, xmax=1.5, ymin=-1.65, ymax=1.65, xlabel={$x$}, ylabel={$y$}]',
+  '  \\addplot[brown, dashed, domain=-0.85:0.85] {x};',
+  '  \\addplot[brown, dashed, domain=-0.85:0.85] {-x};',
+  '  \\addplot[teal, very thick, domain=-1.5:1.5, samples=151, variable=\\t]',
+  '    ({\\t^2-1},{\\t*(\\t^2-1)});',
+  '  \\addplot[only marks, mark=*, mark size=1.4pt, black] coordinates {(0,0)};',
+  '\\end{axis}',
+  '\\end{tikzpicture}',
+  '',
+].join('\n');
 export const geometryExample = [
   '\\begin{tikzpicture}',
   '  \\coordinate (A) at (-1.2,0);',

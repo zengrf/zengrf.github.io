@@ -1,3 +1,4 @@
+import { createGridLayer } from './grid.mjs';
 import {
   add,
   sub,
@@ -134,16 +135,9 @@ export function renderObject(g, o, renderLabel, onLabelMetrics) {
   }
 }
 export function createRenderer(svg, callbacks) {
-  const defs = el('defs', {}, svg),
-    pat = el(
-      'pattern',
-      { id: 'drafting-grid', patternUnits: 'userSpaceOnUse', width: 10, height: 10 },
-      defs,
-    );
-  const dot = el('circle', { cx: 0, cy: 0, r: 0.85, fill: '#746b60', opacity: 0.34 }, pat);
-  const background = el('rect', { width: '100%', height: '100%', fill: '#f3f0e9' }, svg);
+  el('rect', { width: '100%', height: '100%', fill: '#f3f0e9' }, svg);
   const page = el('rect', { fill: '#fffdf8', stroke: '#d7cec0', 'stroke-width': 1 }, svg);
-  const dots = el('rect', { width: '100%', height: '100%', fill: 'url(#drafting-grid)' }, svg);
+  const paintGrid = createGridLayer(svg, 'drafting-grid');
   const world = el('g', {}, svg),
     drawing = el('g', {}, world),
     overlay = el('g', { 'pointer-events': 'none' }, world),
@@ -178,13 +172,7 @@ export function createRenderer(svg, callbacks) {
     page.setAttribute('y', origin.y);
     page.setAttribute('width', paperWidth * k);
     page.setAttribute('height', paperHeight * k);
-    dots.style.display = grid ? '' : 'none';
-    const step = k * (k < 24 ? 1 : k > 110 ? 0.25 : 0.5);
-    pat.setAttribute('width', step);
-    pat.setAttribute('height', step);
-    pat.setAttribute('x', ox % step);
-    pat.setAttribute('y', oy % step);
-    dot.setAttribute('r', grid ? 0.8 : 0);
+    paintGrid(grid, k, ox, oy, width, height);
     world.setAttribute('transform', `translate(${ox},${oy}) scale(${k},${-k})`);
     const present = new Set();
     let last = null;

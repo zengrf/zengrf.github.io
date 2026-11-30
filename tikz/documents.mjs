@@ -1,10 +1,11 @@
 import { zipSync, unzipSync, strFromU8, strToU8 } from './lib/fflate.mjs';
+import { normalizeGrid } from './grid.mjs';
 
 export const EMPTY = '\\begin{tikzpicture}\n\n\\end{tikzpicture}\n';
 export const uid = () =>
   crypto.randomUUID?.() || 'id-' + Date.now() + '-' + Math.random().toString(36).slice(2);
 export function newDocument(title = 'Untitled figure', source = EMPTY) {
-  return { id: uid(), title, source, objects: [], assets: {}, paper: 12, modified: Date.now(), revision: 0 };
+  return { id: uid(), title, source, objects: [], assets: {}, paper: 12, grid: normalizeGrid(), modified: Date.now(), revision: 0 };
 }
 const database = new Promise((resolve, reject) => {
   let req;
@@ -80,6 +81,7 @@ export function projectZip(doc, standalone) {
       objects: doc.objects,
       paper: doc.paper,
       view: doc.view,
+      grid: normalizeGrid(doc.grid),
     }),
   );
   files['main.tex'] = strToU8(standalone(doc.source));
@@ -116,6 +118,7 @@ export function readProject(data) {
   );
   doc.paper = Number(meta.paper) || 12;
   doc.view = meta.view;
+  doc.grid = normalizeGrid(meta.grid);
   doc.objects = Array.isArray(meta.objects) ? meta.objects : [];
   if (
     doc.objects.some(

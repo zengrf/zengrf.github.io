@@ -13,6 +13,7 @@ import {
 } from '../tikz/geometry.mjs';
 import { copyObjects } from '../tikz/canvas.mjs';
 import { snapTranslation, pointCandidates } from '../tikz/snapping.mjs';
+import { normalizeGrid, nearestGridVertex, visibleGrid } from '../tikz/grid.mjs';
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
 const circle = (id, x, y, r) => ({ id, type: 'circle', x, y, r });
 let count = 0;
@@ -168,6 +169,31 @@ near(repeated[0].x, 2.6);
 assert.equal(copyObjects([namedPoint, namedPoint], []).length, 0);
 count++;
 assert.deepEqual(labelPosition({ ...ellipse, labelDx: 1.5, labelDy: 2.25 }), { x:1.5, y:2.25 });
+count++;
+// Independent vertex locations, including negative cells and a honeycomb center.
+const h = Math.sqrt(3) / 2;
+for (const [shape, expected] of [
+  ['square', [-2, 1]], ['dots', [-2, 1]],
+  ['triangle', [-1.5, -h]], ['triangle', [0, 2*h]],
+  ['hexagon', [-0.5, -h]], ['hexagon', [1, 0]], ['hexagon', [1.5, h]],
+]) {
+  for (const side of [0.125, 1, 3.25]) {
+    const grid = normalizeGrid({ shape, spacingMm: side*10 });
+    const goal = { x: expected[0]*side, y: expected[1]*side };
+    const raw = { x: goal.x + side*0.13, y: goal.y - side*0.1 };
+    const hit = pointCandidates([], raw, side/3, null, grid)[0];
+    assert.equal(hit.kind, 'Grid');
+    near(hit.x, goal.x); near(hit.y, goal.y);
+  }
+  count++;
+}
+const hex = normalizeGrid({ shape: 'hexagon', spacingMm: 10 });
+near(distance(nearestGridVertex({ x: 0.5, y: h }, hex), { x: 0.5, y: h }), 1);
+assert.equal(pointCandidates([], { x: 0.5, y: h }, 0.8, null, hex).length, 0);
+assert.equal(visibleGrid(hex, 3), false);
+assert.equal(visibleGrid(hex, 40), true);
+assert.equal(visibleGrid({ ...hex, enabled: false }, 40), false);
+assert.deepEqual(normalizeGrid({shape: '__proto__', spacingMm: NaN}), normalizeGrid());
 count++;
 console.log(
   `PASS: ${count} geometry cases including tangent degeneracies, dependency recovery, anchors, and equal-spacing snaps.`,
