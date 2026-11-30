@@ -2,6 +2,7 @@ const ns = 'http://www.w3.org/2000/svg';
 let ready,
   redraw = () => {};
 const cache = new Map();
+let pendingRedraw = 0;
 export function onLabelsReady(callback) {
   redraw = callback;
 }
@@ -41,18 +42,7 @@ function glyph(text) {
 export function renderLabel(group, raw, obj) {
   if (!raw || !/^\$[\s\S]*\$$/.test(String(raw))) return false;
   const text = String(raw).replace(/^\$([\s\S]*)\$$/, '$1');
-  if (!cache.has(text)) {
-    if (cache.size > 400) cache.delete(cache.keys().next().value);
-    cache.set(text, null);
-    loadMath()
-      .then(() => {
-        cache.set(text, glyph(text));
-        redraw();
-      })
-      .catch(() => {});
-    return false;
-  }
-  const g = cache.get(text);
+  const g = mathGlyph(text).value;
   if (!g) return false;
   group.dataset.baseline = String(g.baseline);
   const image = document.createElementNS(ns, 'image');
@@ -62,4 +52,27 @@ export function renderLabel(group, raw, obj) {
   image.setAttribute('aria-label', text);
   group.append(image);
   return true;
+}
+
+// Both the shape canvas and diagram layout use the same measured SVG glyph.
+// The latter needs the dimensions before placing cells and clipping arrows.
+export function mathGlyph(text) {
+  if (cache.has(text)) return cache.get(text);
+  if (cache.size >= 600) cache.delete(cache.keys().next().value);
+  const entry = { value: null, ready: null, complete: false };
+  cache.set(text, entry);
+  entry.ready = loadMath()
+    .then(() => glyph(text))
+    .catch(() => null)
+    .then((value) => {
+      entry.value = value;
+      entry.complete = true;
+      if (!pendingRedraw)
+        pendingRedraw = requestAnimationFrame(() => {
+          pendingRedraw = 0;
+          redraw();
+        });
+      return value;
+    });
+  return entry;
 }

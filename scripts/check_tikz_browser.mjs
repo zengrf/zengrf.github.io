@@ -453,6 +453,49 @@ try {
   );
   assert.deepEqual(await evaluate('pageErrors'), []);
   console.log('PASS native nodal curve edit, exact source undo, redo and local TeX proof');
+  const quiverData = [
+    0,
+    2,
+    [0, 0, 'A'],
+    [1, 0, 'B'],
+    [0, 1, 'F', 0, { curve: 3 }],
+    [0, 1, 'G', 2, { curve: -3 }],
+    [2, 3, '\\eta'],
+  ];
+  const quiverLink = 'https://q.uiver.app/#q=' + Buffer.from(JSON.stringify(quiverData)).toString('base64');
+  await click('paste-tex');
+  await evaluate(
+    "document.querySelector('dialog[open] textarea').value=" +
+      JSON.stringify(quiverLink) +
+      ";document.querySelector('dialog[open] .primary').click()",
+  );
+  await checkPage(
+    'editable pasted Quiver link',
+    "document.querySelectorAll('.dw-board .dg-arrow').length===3",
+  );
+  const importedDiagram = await currentSource();
+  assert.match(importedDiagram, /from=q2, to=q3/);
+  await evaluate(
+    "(()=>{const pick=document.querySelector('select[aria-label=\"Diagram selection\"]');pick.selectedIndex=1;pick.dispatchEvent(new Event('change'));document.querySelector('button[aria-label=\"Edit LaTeX label\"]').click()})()",
+  );
+  await checkPage('inline object label editor', "!!document.querySelector('.dw-label-editor input')");
+  await evaluate(
+    "(()=>{const input=document.querySelector('.dw-label-editor input');input.value='A_1';input.dispatchEvent(new Event('input',{bubbles:true}));input.form.requestSubmit();})()",
+  );
+  await checkPage('renamed diagram object', "document.querySelector('#source').value.includes('A_1')");
+  assert.match(await currentSource(), /from=q2, to=q3/);
+  await click('undo');
+  await checkPage(
+    'diagram edit undo',
+    'document.querySelector("#source").value===' + JSON.stringify(importedDiagram),
+  );
+  await buttonByText('.dw-bar button', 'Done');
+  await checkPage(
+    'native proof of Quiver curves and higher cell',
+    "!document.querySelector('.dw') && document.querySelector('.compiled-board').dataset.stale==='false' && !!document.querySelector('.compiled-figure img')",
+  );
+  assert.deepEqual(await evaluate('pageErrors'), []);
+  console.log('PASS visual Quiver import, native higher-cell labeling, undo and compiled figure');
 } catch (error) {
   if (evaluate) {
     const state = await evaluate(

@@ -26,9 +26,17 @@ Explicit and parametric expressions export as PGFPlots commands. Implicit curves
 
 ## Opening existing work
 
-Use **File → Paste TeX**, open a source file, or open a ZIP with its main document and inputs. A snippet can start with a drawing command, a PGFPlots series, a matrix, or a math environment. Complete documents keep their preambles. The first view shows the compiled artwork. Use **Edit shapes**, **Edit plot**, or **Edit diagram** when available. The picture selector can focus on a particular picture or on the local coordinates of a transformed scope.
+Use **File → Paste TeX**, open a source file, or open a ZIP with its main document and inputs. A snippet can start with a drawing command, a PGFPlots series, a matrix, or a math environment. A standalone commutative diagram opens on the diagram canvas. A mixed document opens in the compiled view, where **Edit shapes**, **Edit plot**, and **Edit diagram** open its editable parts. The picture selector can focus on a particular picture or on the local coordinates of a transformed scope.
 
 **Edit source** opens the authored text, including macros, loops and package-specific commands. For a project, use the source file selector to edit included figures and data. **File → Project files** attaches additional assets. Recompilation always starts from the main document. The page selector changes the page shown and exported as SVG. PDF export includes every page.
+
+## Drawing commutative diagrams
+
+Choose **Diagram** to start on an empty grid. Click a cell with the Object tool and type its LaTeX label. With the Arrow tool, drag or tap from a source to a target. Ending on an empty cell creates the target. An existing arrow can serve as either endpoint of another arrow. Try this with the two functors in the [natural transformation example](https://zengrf.github.io/tikz/#example=natural-transformation).
+
+Double-click a label to edit it in place. Move an object to reroute its incident arrows. Selecting an arrow exposes handles for reconnecting its ends and changing its bend. **Properties** controls the head, tail, shaft, color and label placement. Shift-select three corners of a rectangle and choose **Actions → Complete square** to add its fourth object and missing sides. Select all four to mark a pullback or pushout. The diagram menu lets you take the opposite diagram, adjust spacing, or add a separate diagram to the document.
+
+Paste a Quiver link or native `tikz-cd` into **File → Paste TeX**. In a document with multiple diagrams, choose the one to edit from the canvas toolbar. **Done** opens the typeset proof. **Copy diagram link** shares the selected diagram and its referenced literal math macros in a URL fragment. Use the project ZIP to include external files and the rest of a paper. Quiver links that reference a remote macro file can use definitions supplied through Source or Project files.
 
 ## Figure support
 

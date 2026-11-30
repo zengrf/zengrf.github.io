@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { includeContext, pastedTeX, prepareTeX, tikzPictures, withPlotPackage } from '../tikz/tex-import.mjs';
+import {
+  appendDiagram,
+  includeContext,
+  pastedTeX,
+  prepareTeX,
+  tikzPictures,
+  withPlotPackage,
+} from '../tikz/tex-import.mjs';
 import { parseTikz, updateTikz, standalone } from '../tikz/source.mjs';
 import { projectZip, readProject } from '../tikz/documents.mjs';
 import { zipSync, strToU8 } from '../tikz/lib/fflate.mjs';
@@ -74,6 +81,19 @@ assert.equal(includeContext(docInputs, inputs, 'parts/trace.tex'), 'inside-axis'
 assert.equal(includeContext(docInputs + raw`\input{parts/a}`, inputs, 'parts/trace.tex'), 'mixed');
 assert.equal(withPlotPackage(withPlotPackage(source)), withPlotPackage(source));
 assert.ok(withPlotPackage(source).includes(raw`\usepackage{pgfplots}`));
+const cd = raw`\begin{tikzcd} A \arrow[r] & B \end{tikzcd}`;
+const appended = source
+  .replace(raw`\begin{document}`, raw`\usepackage{tikz-cd}` + '\n' + raw`\begin{document}`)
+  .replace(raw`\end{document}`, '\n' + cd + '\n' + raw`\end{document}`);
+assert.equal(appendDiagram(source, cd), appended);
+assert.equal(
+  appendDiagram(appended, cd),
+  appended.replace(raw`\end{document}`, '\n' + cd + '\n' + raw`\end{document}`),
+);
+assert.equal(appendDiagram('', cd), cd);
+assert.equal(appendDiagram(first, cd), first + '\n' + cd);
+assert.equal(appendDiagram(cd, cd), cd + '\n' + cd);
+assert.throws(() => appendDiagram(raw`\documentclass{article}\begin{document}unfinished`, cd), /document/);
 const files = { 'project/main.tex': source, 'project/figure.tex': first, 'project/data/xy.csv': 'x,y\n0,1' };
 const doc = readProject(
   zipSync(Object.fromEntries(Object.entries(files).map(([name, txt]) => [name, strToU8(txt)]))),

@@ -286,7 +286,6 @@ h1 { margin: 0; color: #f1dfba; font: 600 clamp(26px, 2.6vw, 38px)/1 var(--displ
 .custom-dialog button.primary { color: #fff6df; background: var(--accent); border-color: var(--accent); }
 .custom-dialog textarea { width: 100%; font: 13px/1.5 var(--mono); }
 .custom-dialog [role='alert'], .custom-dialog [data-error] { color: var(--accent); }
-.diagram-grid { display: grid; gap: 7px; padding: 5px 0; overflow-x: auto; margin: 10px 0; }
 .dialog-foot + [data-error] { margin: 0; }
 @media (max-width: 540px) and (min-height: 491px) {
   .beam { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 0 8px; padding: 3px 8px 5px; }

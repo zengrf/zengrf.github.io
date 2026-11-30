@@ -1,4 +1,5 @@
 import { bitmapFiles } from './compiler-raster.mjs';
+import { quiverFiles } from './compiler-quiver.mjs';
 import { MetaPost } from './tex-engine/index.js';
 
 const decoder = new TextDecoder();
@@ -87,7 +88,8 @@ self.onmessage = async ({ data }) => {
     // Each TeX invocation has a fresh working directory, but MetaPost keeps
     // uploaded files on its host instance until removeFiles() is called.
     try {
-      const bitmaps = data.output === 'svg' && bitmapFiles(data.assets);
+      const files = await quiverFiles(data.document, data.assets);
+      const bitmaps = data.output === 'svg' && bitmapFiles(files);
       const document = bitmaps ? '\\PassOptionsToPackage{dvisvgm}{graphics}' + data.document : data.document;
       let jobName = 'doc';
       while (Object.keys(data.assets).some((name) => name.startsWith(jobName + '.'))) jobName += '_';
@@ -95,7 +97,7 @@ self.onmessage = async ({ data }) => {
         jobName,
         engine: 'latex',
         output: data.output,
-        files: bitmaps || data.assets,
+        files: bitmaps || files,
       });
     } finally {
       await engine.removeFiles();

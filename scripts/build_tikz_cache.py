@@ -38,6 +38,8 @@ def build():
     engine = [path for path in (APP / 'tex-engine').rglob('*')
               if path.is_file() and path.suffix in {'.js', '.mjs', '.wasm', '.gz'}]
     engine.extend(APP.glob('compiler*.mjs'))
+    engine.extend((APP / 'tex-engine/quiver').glob('*.tex'))
+    engine.extend((APP / 'tex-engine/quiver').glob('*.sty'))
     manifest = {'core': entries(core), 'compiler': entries(engine)}
     version = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode() + (APP / 'sw.js').read_bytes()).hexdigest()[:16]
     manifest['version'] = version

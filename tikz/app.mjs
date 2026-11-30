@@ -5,7 +5,14 @@ import {
   tikzScopes,
   withPlotPackage,
   includeContext,
+  preambleEnd,
+  maskTex,
+  appendDiagram,
 } from './tex-import.mjs';
+import { listDiagrams, readDiagram, writeDiagram } from './diagram-model.mjs';
+import { diagramExamples, emptyDiagram } from './diagram-examples.mjs';
+import { diagramLink, looksLikeDiagramLink, readDiagramLink } from './diagram-links.mjs';
+import { diagramMacros } from './diagram-macros.mjs';
 import { createCanvas } from './canvas.mjs';
 import { containsPlotSeries, axesIn } from './plot-tex.mjs';
 import { normalizeGrid } from './grid.mjs';
@@ -30,7 +37,6 @@ import {
   plotExample,
   nodalCubicExample,
   geometryExample,
-  diagramEditor,
   plotEditor,
   hasSpecial,
 } from './specialists.mjs';
@@ -71,8 +77,8 @@ const compiledFigure = el('div', { class: 'compiled-figure' }),
   boardControls = el('div', { class: 'compiled-tools' });
 compiledBoard.append(compiledFigure, boardControls);
 $('#canvas').after(compiledBoard);
-const plotHost = el('div', { class: 'plot-host', hidden: true, 'aria-label': 'Plot workspace' });
-compiledBoard.after(plotHost);
+const visualHost = el('div', { class: 'plot-host', hidden: true, 'aria-label': 'Plot workspace' });
+compiledBoard.after(visualHost);
 const drawingControls = document.querySelector('.canvas-controls');
 const proofButton = button(
   'Compiled figure',
@@ -85,19 +91,19 @@ const proofButton = button(
 const pictureSelect = el('select', { 'aria-label': 'Edit picture', hidden: true });
 drawingControls.append(pictureSelect, proofButton);
 let viewing = 'auto',
-  plotSession,
-  plotTicket = 0,
-  localPlotEdit = false,
+  visualSession,
+  visualTicket = 0,
+  localVisualEdit = false,
   svgPages = [],
   activePage = 0;
-function closePlot() {
-  plotTicket++;
-  plotSession?.instance?.destroy();
-  plotSession = undefined;
-  plotHost.replaceChildren();
-  plotHost.hidden = true;
+function closeVisual() {
+  visualTicket++;
+  visualSession?.instance?.destroy();
+  visualSession = undefined;
+  visualHost.replaceChildren();
+  visualHost.hidden = true;
   document.querySelector('.workbench').classList.remove('in-plot');
-  if (viewing === 'plot') viewing = 'auto';
+  if (viewing === 'plot' || viewing === 'diagram') viewing = 'auto';
 }
 const sourcePicker = el('select', { 'aria-label': 'Source file', hidden: true });
 $('#source').before(sourcePicker);
@@ -133,7 +139,7 @@ function syncSourcePicker() {
 }
 function selectSourceFile(file) {
   if (file === doc.editFile || (file && !Object.hasOwn(doc.assets, file))) return;
-  closePlot();
+  closeVisual();
   sourceTyping = false;
   doc.fileViews ??= {};
   const before = doc.editFile || '/';
@@ -174,16 +180,17 @@ function selectPicture(index, scope = -1) {
 }
 pictureSelect.onchange = () => selectPicture(...pictureSelect.value.split(':').map(Number));
 async function openPlot() {
-  if (plotSession) return;
+  if (visualSession?.kind === 'plot') return;
+  closeVisual();
   if (doc.editFile && !/\.(?:tex|ltx|latex|pgf|tikz)$/i.test(doc.editFile)) selectSourceFile('');
-  const ticket = ++plotTicket,
+  const ticket = ++visualTicket,
     owner = doc;
   const [io, ui, fragment] = await Promise.all([
     import('./plot-model.mjs'),
     import('./plot-workspace.mjs'),
     import('./plot-fragment.mjs'),
   ]);
-  if (ticket !== plotTicket || owner !== doc) return;
+  if (ticket !== visualTicket || owner !== doc) return;
   const context = includeContext(doc.source, doc.assets, doc.editFile);
   let model = fragment.readEditablePlot(activeSource(), doc.assets, context);
   if (!model.axes.length) {
@@ -198,44 +205,147 @@ async function openPlot() {
     if (!model.axes.length) throw new Error('Could not place an axis in this source.');
     changeSource(next, { entry: doc.editFile ? withPlotPackage(doc.source) : undefined });
   }
-  viewing = 'plot';
+  mountVisual('plot', model, ui.mountPlotWorkspace, {
+    read: () => fragment.readEditablePlot(activeSource(), doc.assets, context),
+    write: (_before, next) => fragment.writeEditablePlot(activeSource(), next, doc.assets, context),
+    valid: (current) => current.axes.length > 0,
+  });
+}
+
+function diagramRanges(source) {
+  return source.includes('tikzcd') ? listDiagrams(source) : [];
+}
+function singleDiagram(source) {
+  const spans = diagramRanges(source);
+  if (spans.length !== 1) return false;
+  const { start, end } = spans[0],
+    before = maskTex(source.slice(0, start)),
+    after = maskTex(source.slice(end));
+  return (
+    /^(?:\\\[|\\\(|\$\$?)?$/.test(before.slice(preambleEnd(before)).trim()) &&
+    /^(?:\\\]|\\\)|\$\$?)?$/.test(after.trim())
+  );
+}
+function diagramPreamble() {
+  const pieces = [doc.source];
+  for (const [name, bytes] of Object.entries(doc.assets || {})) {
+    if (name === doc.editFile || !/\.(?:tex|sty|ltx)$/i.test(name)) continue;
+    pieces.push(new TextDecoder().decode(bytes));
+  }
+  if (doc.editFile) pieces.push(activeSource());
+  return pieces
+    .map((piece) => diagramMacros(piece))
+    .filter(Boolean)
+    .join('\n');
+}
+async function openDiagram(index = 0) {
+  if (visualSession?.kind === 'diagram' && visualSession.index === index) return;
+  closeVisual();
+  const ranges = diagramRanges(activeSource());
+  if (!ranges.length) {
+    if (doc.editFile) selectSourceFile('');
+    if (!diagramRanges(activeSource()).length)
+      changeSource(appendDiagram(activeSource(), emptyDiagram, doc.assets));
+  }
+  const owner = doc,
+    ticket = ++visualTicket;
+  const { mountDiagramWorkspace } = await import('./diagram-workspace.mjs');
+  if (owner !== doc || ticket !== visualTicket) return;
+  const read = () => (diagramRanges(activeSource())[index] ? readDiagram(activeSource(), index) : null);
+  const model = read();
+  if (!model) return;
+  const options = () => ({
+    diagramIndex: index,
+    diagrams: diagramRanges(activeSource()).map((_, i) => 'Diagram ' + (i + 1)),
+    mathPreamble: diagramPreamble(),
+  });
+  mountVisual(
+    'diagram',
+    model,
+    mountDiagramWorkspace,
+    {
+      read,
+      valid: (m) => !!m,
+      options,
+      write: (before, after) => writeDiagram(activeSource(), before, after, index),
+    },
+    {
+      ...options(),
+      onSelectDiagram: (which) => openDiagram(which).catch((error) => info(error.message)),
+      onAddDiagram: async () => {
+        try {
+          // A separate diagram belongs in the main document, outside any input's
+          // enclosing matrix, math environment, or TikZ scope.
+          if (doc.editFile) selectSourceFile('');
+          const updated = appendDiagram(activeSource(), emptyDiagram, doc.assets);
+          changeSource(updated);
+          await openDiagram(diagramRanges(updated).length - 1);
+        } catch (error) {
+          info(error.message);
+        }
+      },
+      onShare: async () => {
+        try {
+          const span = diagramRanges(activeSource())[index];
+          if (!span) throw new Error('This diagram was removed.');
+          const body = activeSource().slice(span.start, span.end);
+          const preamble = diagramMacros(diagramPreamble(), body);
+          await clipboard(
+            diagramLink((preamble ? preamble + '\n' : '') + body, location.href),
+            'Diagram link',
+          );
+        } catch (error) {
+          info(error.message);
+        }
+      },
+    },
+  );
+  visualSession.index = index;
+}
+function mountVisual(kind, model, mount, access, options = {}) {
+  viewing = kind;
   setPanels('inspector', false);
-  plotHost.hidden = false;
+  visualHost.setAttribute('aria-label', kind === 'diagram' ? 'Diagram workspace' : 'Plot workspace');
+  visualHost.hidden = false;
+  visualHost.dataset.workspace = kind;
   document.querySelector('.workbench').classList.add('in-plot');
-  const session = { fragment, context, source: activeSource() };
-  plotSession = session;
+  const session = { kind, model, access, source: activeSource() };
+  visualSession = session;
   try {
-    session.instance = ui.mountPlotWorkspace(plotHost, {
+    session.instance = mount(visualHost, {
+      ...options,
       model,
       onStatus: info,
       onSource: () => setPanels('source', true),
       onChange(next) {
-        if (plotSession !== session || session.source !== activeSource())
-          throw new Error('The source changed. Reopen the plot to edit this version.');
-        const result = fragment.writeEditablePlot(activeSource(), next, doc.assets, context);
-        if (result === activeSource()) return true;
-        localPlotEdit = true;
+        if (visualSession !== session || session.source !== activeSource())
+          throw new Error('The source changed. Reopen the editor to use this version.');
+        const result = access.write(session.model, next);
+        if (result === activeSource()) return session.model;
+        localVisualEdit = true;
         try {
           session.source = result;
           changeSource(result);
+          session.model = access.read();
+          return session.model;
         } finally {
-          localPlotEdit = false;
+          localVisualEdit = false;
         }
-        return fragment.readEditablePlot(result, doc.assets, context);
       },
       onClose() {
-        closePlot();
+        closeVisual();
         viewing = 'compiled';
         showSpecial();
       },
     });
   } catch (error) {
-    closePlot();
+    closeVisual();
     refreshBackground();
     throw error;
   }
   refreshBackground();
 }
+
 let snapOptions = { geometry: true, guides: true, grid: true };
 const narrow = () => matchMedia('(max-width: 760px)').matches;
 const info = (message) => {
@@ -385,7 +495,7 @@ function emptyState() {
   $('#empty-state').hidden =
     tool !== 'select' ||
     specialView ||
-    plotSession ||
+    visualSession ||
     doc.objects.length > 0 ||
     activeSource().replace(/\\(begin|end)\{tikzpicture\}|%[^\n]*|\s/g, '') !== '';
 }
@@ -654,7 +764,7 @@ async function showDocument(next, save = true, boot = false) {
   }
   initialized = false;
   cancelPreview();
-  closePlot();
+  closeVisual();
   viewing = next.proofFirst ? 'compiled' : 'auto';
   svgPages = [];
   activePage = 0;
@@ -704,7 +814,19 @@ async function showDocument(next, save = true, boot = false) {
     } catch {}
     info('Saved on this device');
   }
-  if (specialView || hasSpecial(activeSource())) showSpecial();
+  if (
+    (!doc.editFile && singleDiagram(activeSource())) ||
+    (doc.preferDiagram && diagramRanges(activeSource()).length)
+  ) {
+    try {
+      await openDiagram();
+    } catch (error) {
+      info(error.message);
+      showSpecial();
+    }
+  } else if (specialView || hasSpecial(activeSource())) showSpecial();
+  if (doc.externalMacros)
+    info('This diagram uses external macros. Add the definitions in Source or Project files.');
 }
 function cancelPreview() {
   clearTimeout(previewTimer);
@@ -842,26 +964,27 @@ function refreshBackground() {
   const pictures = editablePictures(activeSource());
   const mixed =
     pictures.length > 1 || preserved.some((r) => !['preamble', 'trailing source'].includes(r.kind));
-  if (plotSession && plotSession.source !== activeSource() && !localPlotEdit) {
+  if (visualSession && visualSession.source !== activeSource() && !localVisualEdit) {
     try {
-      const model = plotSession.fragment.readEditablePlot(activeSource(), doc.assets, plotSession.context);
-      if (model.axes.length) {
-        plotSession.instance.update(model);
-        plotSession.source = activeSource();
-      } else closePlot();
+      const model = visualSession.access.read();
+      if (model && visualSession.access.valid(model)) {
+        visualSession.model = model;
+        visualSession.instance.update(model, visualSession.access.options?.());
+        visualSession.source = activeSource();
+      } else closeVisual();
     } catch {
-      closePlot();
+      closeVisual();
     }
   }
   specialView =
-    !plotSession &&
+    !visualSession &&
     !blank &&
     (viewing === 'compiled' ||
       (!doc.objects.length && viewing !== 'geometry') ||
       (mixed && viewing === 'auto'));
   compiledBoard.hidden = !specialView;
-  proofButton.hidden = Boolean(plotSession) || specialView || !(mixed || doc.proofFirst);
-  if (!plotSession && !specialView && pictures.length) {
+  proofButton.hidden = Boolean(visualSession) || specialView || !(mixed || doc.proofFirst);
+  if (!visualSession && !specialView && pictures.length) {
     const options = pictures.flatMap((p, i) => [
       [i + ':-1', 'Picture ' + (i + 1)],
       ...tikzScopes(activeSource(), p).map((_, j) => [
@@ -879,7 +1002,7 @@ function refreshBackground() {
   } else pictureSelect.hidden = true;
   const buttons = [];
   if (hasPlot) buttons.push(button('Edit plot', () => action('plot')));
-  if (worksheet === 'diagram') buttons.push(button('Edit diagram', () => action('diagram')));
+  if (diagramRanges(activeSource()).length) buttons.push(button('Edit diagram', () => action('diagram')));
   if (worksheet === 'plot') buttons.push(button('Worksheet', () => action('plot-worksheet')));
   if (doc.objects.length || pictures.length)
     buttons.push(
@@ -910,12 +1033,12 @@ function refreshBackground() {
   buttons.push(button('Edit source', () => setPanels('source', true)));
   boardControls.replaceChildren(...buttons);
   compiledFigure.ondblclick = () => buttons[0].click();
-  for (const b of drawingTools) b.disabled = (specialView || !!plotSession) && b.dataset.tool !== 'select';
+  for (const b of drawingTools) b.disabled = (specialView || !!visualSession) && b.dataset.tool !== 'select';
   for (const b of document.querySelectorAll(
     '[data-action="snap"],[data-action="snap-options"],[data-action="grid"],[data-action="grid-options"]',
   ))
-    b.disabled = specialView || !!plotSession;
-  if (!specialView && initialized && !plotSession)
+    b.disabled = specialView || !!visualSession;
+  if (!specialView && initialized && !visualSession)
     $('#zoom-level').textContent = Math.round((canvas.getView().scale / 37.79527559) * 100) + '%';
   emptyState();
 }
@@ -939,6 +1062,13 @@ async function openFile(file) {
 }
 function imported(title, text) {
   if (text.includes('\0')) throw new Error('Expected TeX text.');
+  const link = readDiagramLink(text, location.href);
+  if (link)
+    return {
+      ...newDocument(link.title, link.source),
+      preferDiagram: true,
+      externalMacros: link.externalMacros,
+    };
   return { ...newDocument(title, pastedTeX(text)), proofFirst: true };
 }
 function pasteDialog() {
@@ -946,7 +1076,7 @@ function pasteDialog() {
     rows: 10,
     spellcheck: false,
     'aria-label': 'TeX to import',
-    placeholder: 'Paste a figure, math environment, or LaTeX document',
+    placeholder: 'Paste TeX, a Quiver link, or a shared diagram link',
   });
   modal('Paste TeX', el('div', { class: 'workspace-form' }, input), {
     action: 'Open figure',
@@ -981,13 +1111,13 @@ async function fileMenu() {
       ),
     );
 }
-async function clipboard(text) {
+async function clipboard(text, label = 'TikZ') {
   try {
     await navigator.clipboard.writeText(text);
-    info('TikZ copied');
+    info(label + ' copied');
   } catch {
     const area = el('textarea', { value: text, rows: 8, readonly: true, 'aria-label': 'Copy TikZ source' });
-    modal('Copy TikZ', area);
+    modal('Copy ' + label, area);
     area.focus();
     area.select();
   }
@@ -996,6 +1126,7 @@ function examples() {
   const samples = [
     ['Tangent circles', geometryExample],
     ['Commutative square', squareExample],
+    ...diagramExamples,
     ['Parabola', plotExample],
     ['Nodal cubic', nodalCubicExample],
     ['Elliptic curve family', async () => (await import('./plot-examples.mjs')).familyExample()],
@@ -1090,7 +1221,7 @@ function assetDialog() {
             checkpoint();
             if (doc.editFile === name) selectSourceFile('');
             delete doc.assets[name];
-            if (plotSession) plotSession.source = null;
+            if (visualSession) visualSession.source = null;
             requestSave();
             schedulePreview();
             render();
@@ -1121,7 +1252,7 @@ function assetDialog() {
       if (owner !== doc) return;
       checkpoint();
       Object.assign(doc.assets, Object.fromEntries(additions));
-      if (plotSession) plotSession.source = null;
+      if (visualSession) visualSession.source = null;
       requestSave();
       render();
       schedulePreview();
@@ -1283,11 +1414,9 @@ async function exportGraphic(kind) {
       schedulePreview();
   }
 }
-function specialized(kind) {
-  const editor = kind === 'plot' ? plotEditor : diagramEditor;
-  editor(activeSource(), async (source, insert) => {
-    if (insert && activeSource().trim() !== EMPTY.trim())
-      await showDocument(newDocument(kind === 'plot' ? 'Plot' : 'Commutative diagram', source));
+function plotWorksheet() {
+  plotEditor(activeSource(), async (source, insert) => {
+    if (insert && activeSource().trim() !== EMPTY.trim()) await showDocument(newDocument('Plot', source));
     else {
       changeSource(source);
       showSpecial();
@@ -1356,7 +1485,16 @@ async function action(command, options = {}) {
         canvas.action(command, { reservedNames: reservedNodeNames() });
         break;
       case 'save-project':
-        download(fileStem(doc.title) + '.tikz.zip', projectZip(doc, standalone), 'application/zip');
+        {
+          const project = doc,
+            { quiverFiles } = await import('./compiler-quiver.mjs');
+          const assets = await quiverFiles(standalone(project.source, project.assets), project.assets);
+          download(
+            fileStem(project.title) + '.tikz.zip',
+            projectZip({ ...project, assets }, standalone),
+            'application/zip',
+          );
+        }
         backedUp = generation;
         info('Project downloaded');
         break;
@@ -1449,10 +1587,10 @@ async function action(command, options = {}) {
         await openPlot();
         break;
       case 'plot-worksheet':
-        specialized('plot');
+        plotWorksheet();
         break;
       case 'diagram':
-        specialized(command);
+        await openDiagram();
         break;
       case 'keys':
         modal(
@@ -1549,7 +1687,7 @@ const objectClipboardType = 'application/x-tikz-studio-objects+json';
 function copyObjects(event) {
   if (
     specialView ||
-    plotSession ||
+    visualSession ||
     isInput(event.target) ||
     document.querySelector('dialog[open]') ||
     !selection.length ||
@@ -1579,9 +1717,9 @@ function copyObjects(event) {
 document.addEventListener('copy', copyObjects);
 document.addEventListener('cut', copyObjects);
 document.addEventListener('paste', (e) => {
-  if (isInput(e.target) || document.querySelector('dialog[open]')) return;
+  if (e.defaultPrevented || isInput(e.target) || document.querySelector('dialog[open]')) return;
   const payload = e.clipboardData?.getData(objectClipboardType);
-  if (payload && payload.length < 16 * 1024 * 1024 && !specialView && !plotSession) {
+  if (payload && payload.length < 16 * 1024 * 1024 && !specialView && !visualSession) {
     try {
       const data = JSON.parse(payload);
       if (
@@ -1605,13 +1743,15 @@ document.addEventListener('paste', (e) => {
     } catch {}
   }
   const text = e.clipboardData?.getData('text/plain');
-  if (text && looksLikeTeX(text)) {
+  if (text && (looksLikeTeX(text) || looksLikeDiagramLink(text))) {
     e.preventDefault();
-    showDocument(imported('Pasted figure', text)).catch((error) => info(error.message));
+    Promise.resolve()
+      .then(() => showDocument(imported('Pasted figure', text)))
+      .catch((error) => info(error.message));
   }
 });
 document.addEventListener('keydown', (e) => {
-  if (e.isComposing || document.querySelector('dialog[open]')) return;
+  if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
   const key = e.key.toLowerCase(),
     mod = e.ctrlKey || e.metaKey;
   if (mod && key === 's') {
@@ -1624,12 +1764,17 @@ document.addEventListener('keydown', (e) => {
     history(!e.shiftKey);
     return;
   }
-  if (plotSession && !isInput(e.target) && mod && (key === 'z' || key === 'y')) {
+  if (visualSession && !isInput(e.target) && mod && (key === 'z' || key === 'y')) {
     e.preventDefault();
     history(key === 'z' && !e.shiftKey);
     return;
   }
-  if (isInput(e.target) || e.defaultPrevented || plotSession) return;
+  if (visualSession && !isInput(e.target) && mod && key === 'o') {
+    e.preventDefault();
+    action('open');
+    return;
+  }
+  if (isInput(e.target) || e.defaultPrevented || visualSession) return;
   let cmd;
   if (mod)
     cmd = {
@@ -1674,9 +1819,37 @@ async function initialize() {
     } catch {}
     restored = items.find((x) => x.id === last) || items[0];
   } catch {}
-  await showDocument(restored || newDocument(), !restored, true);
+  let route, routeError;
+  try {
+    route = linkedDocument();
+  } catch (error) {
+    routeError = error.message;
+  }
+  await showDocument(route || restored || newDocument(), !!route || !restored, true);
+  if (route) clearRoute();
+  if (routeError) info(routeError);
   canvas.setSnap(snap);
   uiPressed('snap', snap);
   document.documentElement.dataset.ready = 'true';
 }
+function linkedDocument() {
+  if (location.hash.startsWith('#diagram=')) return imported('Shared diagram', location.href);
+  const name = new URLSearchParams(location.hash.slice(1)).get('example');
+  const sample = name && diagramExamples.find(([title]) => title.toLowerCase().replaceAll(' ', '-') === name);
+  return sample ? newDocument(sample[0], sample[1]) : null;
+}
+function clearRoute() {
+  window.history.replaceState(null, '', location.pathname + location.search);
+}
+window.addEventListener('hashchange', async () => {
+  try {
+    const next = linkedDocument();
+    if (next) {
+      await showDocument(next);
+      clearRoute();
+    }
+  } catch (error) {
+    info(error.message);
+  }
+});
 const startup = initialize().catch((e) => info('Could not open figure: ' + e.message));

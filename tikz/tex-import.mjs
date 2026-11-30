@@ -244,6 +244,13 @@ export function prepareTeX(source, assets = {}) {
   ];
   for (const [re, name] of autoPackages) if (re.test(probe)) head.push('\\usepackage{' + name + '}');
   if (
+    /\\begin\s*\{tikzcd\}/.test(probe) &&
+    /\b(?:curve\s*=\s*\{|between\s*=\s*\{|(?:scaling )?nfold\b|no body\b|tail reversed\b|2tail\b|coil\b|multimap\b|squiggly\b)/.test(
+      probe,
+    )
+  )
+    head.push('\\usepackage{quiver}');
+  if (
     /\\(?:begin\s*\{(?:axis|polaraxis|groupplot|loglogaxis|semilogxaxis|semilogyaxis)\}|addplot|pgfplots|usepgfplotslibrary)/.test(
       probe,
     )
@@ -282,4 +289,37 @@ export function prepareTeX(source, assets = {}) {
   if (!hasDocument && (drawing || axisOnly || seriesOnly)) append('\\end{tikzpicture}');
   if (!hasDocument) append('\\end{document}');
   return { document: parts.join('\n') + '\n', lineMap };
+}
+
+export function appendDiagram(source, diagram, assets = {}) {
+  const mask = maskStructure(source),
+    body = mask.slice(preambleEnd(mask));
+  if (!source.trim() || /^\\begin\s*\{tikzpicture\}\s*\\end\s*\{tikzpicture\}\s*$/.test(source.trim()))
+    return diagram;
+  if (
+    !/\\documentclass\b|\\begin\s*\{document\}/.test(mask) &&
+    /^\\begin\s*\{(?:tikzpicture|tikzcd|circuitikz)\}/.test(body)
+  )
+    return source + '\n' + diagram;
+  const full = /\\documentclass\b/.test(mask) ? source : prepareTeX(source, assets).document;
+  const text = maskStructure(full);
+  const start = /\\begin\s*\{document\}/.exec(text),
+    ends = [...text.matchAll(/\\end\s*\{document\}/g)];
+  if (!start || !ends.length)
+    throw new Error('Finish the document environment before adding another diagram.');
+  const at = ends.at(-1).index;
+  const preamble = text.slice(0, start.index);
+  const loaded =
+    /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{[^}]*\b(?:tikz-cd|quiver)\b[^}]*\}|\\usetikzlibrary\s*\{[^}]*\bcd\b/.test(
+      preamble,
+    );
+  return (
+    full.slice(0, start.index) +
+    (loaded ? '' : '\\usepackage{tikz-cd}\n') +
+    full.slice(start.index, at) +
+    '\n' +
+    diagram +
+    '\n' +
+    full.slice(at)
+  );
 }

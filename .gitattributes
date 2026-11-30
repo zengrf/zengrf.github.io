@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Keep the upstream TeX packages and licenses byte-for-byte.
+tikz/tex-engine/quiver/* -text -whitespace
