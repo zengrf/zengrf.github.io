@@ -1,0 +1,1290 @@
+import { createCanvas } from './canvas.mjs';
+import { parseTikz, updateTikz, standalone, selectionTikz } from './source.mjs';
+import { drawInspector } from './inspector.mjs';
+import { renderLabel, onLabelsReady } from './math-labels.mjs';
+import {
+  EMPTY,
+  newDocument,
+  drafts,
+  saveDraft,
+  projectZip,
+  readProject,
+  download,
+  fileStem,
+  safePath,
+} from './documents.mjs';
+import { el, button, field, modal } from './dom.mjs';
+import {
+  squareExample,
+  plotExample,
+  geometryExample,
+  diagramEditor,
+  plotEditor,
+  hasSpecial,
+} from './specialists.mjs';
+
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+const sourceField = $('#source'),
+  statusLine = $('#status'),
+  inspector = $('#inspector');
+const drawingTools = $$('button[data-tool]');
+let doc = newDocument(),
+  selection = [],
+  diagnostics = [],
+  preserved = [],
+  tool = 'select',
+  snap = true,
+  grid = true;
+let undo = [],
+  redo = [],
+  sourceTyping = false,
+  sourceTimer = 0;
+let saveTimer = 0,
+  saveChain = Promise.resolve(),
+  generation = 0,
+  backedUp = -1,
+  dirty = false,
+  initialized = false,
+  storageFailed = false;
+let previewTimer = 0,
+  previewEpoch = 0,
+  previewAbort,
+  previewUrl,
+  lastRenderedSource;
+let inspectorWanted = false,
+  specialView = false,
+  compiledScale = null;
+const compiledBoard = el('div', { class: 'compiled-board', hidden: true });
+const compiledFigure = el('div', { class: 'compiled-figure' }),
+  boardControls = el('div', { class: 'compiled-tools' });
+compiledBoard.append(compiledFigure, boardControls);
+$('#canvas').after(compiledBoard);
+let snapOptions = { geometry: true, guides: true, grid: true };
+const narrow = () => matchMedia('(max-width: 760px)').matches;
+const info = (message) => {
+  statusLine.textContent = message || '';
+};
+function uiPressed(name, flag) {
+  for (const b of $$('[data-action="' + name + '"]')) b.setAttribute('aria-pressed', String(flag));
+}
+function selectedObjects() {
+  return doc.objects.filter((o) => selection.includes(o.id));
+}
+function reservedNodeNames() {
+  // Also reserve literal names inside scopes that are edited in Source.
+  return Array.from(doc.source.matchAll(/\(([A-Za-z][\w:-]*)\)/g), (match) => match[1]);
+}
+function snapState() {
+  return { source: doc.source, objects: structuredClone(doc.objects), selection: [...selection] };
+}
+function checkpoint() {
+  undo.push(snapState());
+  if (undo.length > 100) undo.shift();
+  redo = [];
+  historyButtons();
+}
+function historyButtons() {
+  $('[data-action="undo"]').disabled = !undo.length;
+  $('[data-action="redo"]').disabled = !redo.length;
+}
+function requestSave(delay = 180) {
+  if (!initialized) return;
+  dirty = true;
+  generation++;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => flushSave(), delay);
+}
+function flushSave() {
+  clearTimeout(saveTimer);
+  if (!dirty) return saveChain;
+  dirty = false;
+  const item = doc,
+    snapshot = structuredClone(item),
+    at = generation;
+  saveChain = saveChain
+    .then(async () => {
+      snapshot.id = item.id;
+      snapshot.revision = item.revision;
+      const saved = await saveDraft(snapshot);
+      item.id = saved.id;
+      item.revision = saved.revision;
+      if (saved.branched) item.title = saved.title;
+      if (item === doc) {
+        try {
+          localStorage.setItem('tikz-studio.active', doc.id);
+        } catch {}
+        if (document.activeElement !== $('#document-title')) $('#document-title').value = doc.title;
+        if (saved.branched) info('Saved as a separate draft after changes in another tab.');
+        else if (at === generation) info('Saved on this device');
+      }
+      storageFailed = false;
+    })
+    .catch(() => {
+      if (item === doc) {
+        dirty = true;
+        storageFailed = true;
+        info('Local save unavailable. Download your project from File.');
+      }
+    });
+  return saveChain;
+}
+function setPanels(name, open = true) {
+  const panel = $('#' + name + '-panel');
+  if (!panel) return;
+  if (open && (narrow() || name === 'preview')) {
+    for (const other of ['source', 'preview', 'inspector'])
+      if (other !== name) $('#' + other + '-panel').hidden = true;
+  } else if (open && name === 'source') $('#preview-panel').hidden = true;
+  panel.hidden = !open;
+  for (const i of ['source', 'inspector', 'preview'])
+    for (const b of $$('[data-action="' + i + '"]'))
+      b.setAttribute('aria-expanded', String(!$('#' + i + '-panel').hidden));
+  if (name === 'inspector') inspectorWanted = open;
+  if (name === 'source' && open) sourceField.focus();
+  if (name === 'preview') {
+    if (open) refreshPreview();
+    else cancelPreview();
+  }
+}
+function parseDocument(source, previous) {
+  const result = parseTikz(source, previous);
+  diagnostics = result.diagnostics || [];
+  preserved = result.preserved || [];
+  const prior = new Map(previous.map((o) => [o.id, o]));
+  return result.objects.map((o) => {
+    const old = prior.get(o.id);
+    if (!old) return o;
+    // Grouping, locks and constraints are portable editor data. Explicitly
+    // editing a coordinate in source detaches a constraint on that coordinate.
+    for (const key of ['group', 'locked']) if (Object.hasOwn(old, key)) o[key] = old[key];
+    const sameGeometry = ['x', 'y', 'x2', 'y2', 'r', 'rx', 'ry'].every(
+      (key) => (old[key] === undefined && o[key] === undefined) || Math.abs(old[key] - o[key]) < 1e-5,
+    );
+    if (old.sourceRaw === o.sourceRaw || sameGeometry) {
+      for (const key of ['constraint', 'contacts', 'startRef', 'endRef', 'anchorRef'])
+        if (old[key] && !o[key]) o[key] = structuredClone(old[key]);
+    }
+    return o;
+  });
+}
+function reflect() {
+  if (sourceField.value !== doc.source) sourceField.value = doc.source;
+  if (document.activeElement !== $('#document-title')) $('#document-title').value = doc.title;
+  $('#paper-width').value = String(doc.paper);
+  $('#diagnostics').replaceChildren(
+    ...diagnostics
+      .slice(0, 12)
+      .map((d) => button((d.line ? 'Line ' + d.line + ' · ' : '') + d.message, () => focusLine(d.line || 1))),
+  );
+  selection = selection.filter((id) => doc.objects.some((o) => o.id === id));
+  canvas.setObjects(doc.objects);
+  canvas.setSelection(selection);
+  refreshInspector();
+  emptyState();
+  historyButtons();
+}
+function emptyState() {
+  $('#empty-state').hidden =
+    tool !== 'select' ||
+    specialView ||
+    doc.objects.length > 0 ||
+    doc.source.replace(/\\(begin|end)\{tikzpicture\}|%[^\n]*|\s/g, '') !== '';
+}
+function refreshInspector() {
+  drawInspector(inspector, doc, selection, {
+    change: sceneChange,
+    act: action,
+    select: (ids) => {
+      select(ids);
+      canvas.setSelection(ids);
+    },
+    edit: editLabel,
+    preview: (name, opts) => canvas.previewAction(name, opts),
+    clearPreview: () => canvas.clearPreview(),
+    markKey: (enabled) => canvas.markKey(enabled),
+  });
+  const special = hasSpecial(doc.source);
+  if (special)
+    inspector.prepend(button(special === 'plot' ? 'Edit plot' : 'Edit diagram', () => action(special)));
+  if (preserved.length) {
+    const items = preserved.filter((r) => !['preamble', 'trailing source'].includes(r.kind));
+    if (items.length) {
+      const list = el(
+        'details',
+        { class: 'object-list' },
+        el('summary', {}, 'Source objects (' + items.length + ')'),
+      );
+      for (const r of items) {
+        const line = doc.source.slice(0, r.start).split('\n').length;
+        list.append(
+          button(r.kind + ' · line ' + line, () => {
+            setPanels('source', true);
+            sourceField.setSelectionRange(r.start, r.end);
+            sourceField.focus();
+          }),
+        );
+      }
+      inspector.append(list);
+    }
+  }
+}
+function select(ids) {
+  selection = [...ids];
+  refreshInspector();
+  if (selection.length && !narrow() && !$('#source-panel').hidden) {
+    const o = doc.objects.find((o) => o.id === selection.at(-1));
+    if (o && document.activeElement !== sourceField && Number.isInteger(o.sourceStart))
+      sourceField.setSelectionRange(o.sourceStart, o.sourceEnd);
+  } else if (selection.length && !narrow() && $('#preview-panel').hidden) setPanels('inspector', true);
+  if (!selection.length && !inspectorWanted) $('#inspector-panel').hidden = true;
+}
+function changeTool(name, notifyCanvas = true) {
+  if (!drawingTools.some((b) => b.dataset.tool === name)) return;
+  tool = name;
+  for (const b of drawingTools) b.setAttribute('aria-pressed', String(b.dataset.tool === name));
+  if (notifyCanvas) canvas.setTool(name);
+  emptyState();
+}
+function sceneChange(objects, reason) {
+  if (!initialized) return;
+  sourceTyping = false;
+  try {
+    objects = resolveRelations(objects);
+    const next = updateTikz(
+      doc.source,
+      doc.objects.filter((o) => !o.unresolved),
+      objects.filter((o) => !o.unresolved),
+    );
+    checkpoint();
+    // Canvas-only relationships and grouping travel with the project.
+    const parsed = parseDocument(next, objects);
+    const byId = new Map(parsed.map((o) => [o.id, o]));
+    doc.objects = objects.map((o) => {
+      const data = byId.get(o.id);
+      return data
+        ? {
+            ...o,
+            sourceStart: data.sourceStart,
+            sourceEnd: data.sourceEnd,
+            sourceRaw: data.sourceRaw,
+            ...(data.name ? { name: data.name } : {}),
+          }
+        : o;
+    });
+    doc.source = next;
+    reflect();
+    requestSave();
+    schedulePreview();
+    if (reason) info(reason);
+  } catch (e) {
+    reflect();
+    info(e.message);
+  }
+}
+function changeSource(text, { record = true, typing = false } = {}) {
+  const previous = doc.objects;
+  if (record && (!typing || !sourceTyping)) checkpoint();
+  sourceTyping = typing;
+  clearTimeout(sourceTimer);
+  if (typing)
+    sourceTimer = setTimeout(() => {
+      sourceTyping = false;
+    }, 700);
+  doc.source = text;
+  doc.objects = resolveRelations([
+    ...parseDocument(
+      text,
+      previous.filter((o) => !o.unresolved),
+    ),
+    ...previous.filter((o) => o.unresolved && o.constraint && !text.includes(o.sourceRaw || '\u0000')),
+  ]);
+  reflect();
+  requestSave();
+  schedulePreview();
+}
+function history(back) {
+  sourceTyping = false;
+  const from = back ? undo : redo,
+    to = back ? redo : undo;
+  if (!from.length) return;
+  to.push(snapState());
+  const state = from.pop();
+  doc.source = state.source;
+  doc.objects = state.objects;
+  selection = state.selection;
+  parseDocument(doc.source, doc.objects);
+  reflect();
+  requestSave();
+  schedulePreview();
+  info(back ? 'Undone' : 'Redone');
+}
+function focusLine(n) {
+  setPanels('source');
+  const lines = doc.source.split('\n');
+  const start = lines.slice(0, Math.max(0, n - 1)).reduce((v, l) => v + l.length + 1, 0);
+  sourceField.setSelectionRange(start, start + (lines[n - 1]?.length || 0));
+  sourceField.focus();
+}
+function precision(values) {
+  const length = el('input', { value: values.length.toFixed(3) + ' cm', 'aria-label': 'Length' });
+  const angle = el('input', { value: String(+values.angle.toFixed(2)), type: 'number', step: 'any' });
+  modal('Exact segment', el('div', { class: 'fields' }, field('Length', length), field('Angle (°)', angle)), {
+    accept: () => {
+      const m = length.value.trim().match(/^([0-9]*\.?[0-9]+)\s*(cm|mm|in|pt)?$/i);
+      if (!m || !(Number(m[1]) > 0) || !Number.isFinite(angle.valueAsNumber))
+        throw new Error('Enter a positive length and a finite angle.');
+      canvas.action('exact-segment', {
+        length: Number(m[1]) * { cm: 1, mm: 0.1, in: 2.54, pt: 2.54 / 72.27 }[m[2]?.toLowerCase() || 'cm'],
+        angle: angle.valueAsNumber,
+      });
+    },
+  });
+}
+function editLabel(id) {
+  const o = doc.objects.find((x) => x.id === id);
+  if (!o) return;
+  document.querySelector('.inline-label')?.dispatchEvent(new Event('finish-edit'));
+  const frame = $('#canvas').parentElement,
+    svg = $('#canvas'),
+    view = canvas.getView(),
+    p = labelPosition(o);
+  const original = o.text || '';
+  const mathMode = !original || /^\$[\s\S]*\$$/.test(original) || (o.type === 'label' && original === 'x');
+  const input = el('input', {
+    value: original.replace(/^\$([\s\S]*)\$$/, '$1'),
+    autocomplete: 'off',
+    spellcheck: false,
+    'aria-label': 'LaTeX label',
+    placeholder: '\\phi',
+  });
+  const mode = el(
+    'select',
+    { 'aria-label': 'Label mode' },
+    el('option', { value: 'math', selected: mathMode }, 'Math'),
+    el('option', { value: 'text', selected: !mathMode }, 'Text'),
+  );
+  const form = el(
+    'form',
+    { class: 'inline-label' },
+    mode,
+    input,
+    el('button', { type: 'submit', 'aria-label': 'Apply label' }, '✓'),
+  );
+  form.style.left =
+    Math.max(6, Math.min(frame.clientWidth - 244, svg.clientWidth / 2 + (p.x - view.cx) * view.scale - 100)) +
+    'px';
+  form.style.top =
+    Math.max(6, Math.min(frame.clientHeight - 50, svg.clientHeight / 2 - (p.y - view.cy) * view.scale - 20)) +
+    'px';
+  frame.append(form);
+  let finished = false;
+  function finish(apply) {
+    if (finished) return;
+    finished = true;
+    form.remove();
+    const value = input.value.trim();
+    const text = mode.value === 'math' && value && !/^\$[\s\S]*\$$/.test(value) ? '$' + value + '$' : value;
+    if (apply && text !== original) {
+      const next = structuredClone(doc.objects),
+        target = next.find((x) => x.id === id);
+      if (target) {
+        target.text = text;
+        sceneChange(next, 'Label updated');
+      }
+    }
+  }
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    finish(true);
+    svg.focus();
+  };
+  form.onfocusout = () =>
+    queueMicrotask(() => {
+      if (!form.contains(document.activeElement)) finish(true);
+    });
+  form.onkeydown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      finish(false);
+      svg.focus();
+    }
+  };
+  form.addEventListener('finish-edit', () => finish(true));
+  input.focus();
+  input.select();
+}
+const canvas = createCanvas($('#canvas'), {
+  onChange: sceneChange,
+  onSelect: (ids) => {
+    if (initialized) select(ids);
+  },
+  onEdit: editLabel,
+  onStatus: info,
+  onView: (v) => {
+    if (specialView) return;
+    $('#zoom-level').textContent = Math.round((v.scale / 37.79527559) * 100) + '%';
+    if (initialized) {
+      doc.view = v;
+      requestSave(500);
+    }
+  },
+  onTool: (t) => changeTool(t, false),
+  onPrecision: precision,
+  renderLabel,
+});
+onLabelsReady(() => canvas.refreshLabels());
+
+async function showDocument(next, save = true) {
+  if (initialized) {
+    await flushSave();
+    if (storageFailed && dirty && backedUp !== generation) {
+      info('Download the current project before switching documents.');
+      return;
+    }
+  }
+  initialized = false;
+  cancelPreview();
+  doc = next;
+  selection = [];
+  undo = [];
+  redo = [];
+  sourceTyping = false;
+  const old = new Map((doc.objects || []).map((o) => [o.id, o]));
+  const restored = parseDocument(doc.source, doc.objects || []);
+  doc.objects = resolveRelations([
+    ...restored.map((o) => ({ ...old.get(o.id), ...o })),
+    ...Array.from(old.values()).filter(
+      (o) => o.unresolved && o.constraint && !restored.some((v) => v.id === o.id),
+    ),
+  ]);
+  const savedView = doc.view;
+  canvas.setPaperWidth?.(doc.paper);
+  canvas.setTool('select');
+  changeTool('select', false);
+  for (const panel of ['source', 'preview', 'inspector']) setPanels(panel, false);
+  specialView = false;
+  compiledScale = null;
+  compiledBoard.hidden = true;
+  compiledFigure.replaceChildren();
+  $('#preview').replaceChildren();
+  lastRenderedSource = null;
+  refreshBackground();
+  reflect();
+  if (savedView && Number.isFinite(savedView.scale) && savedView.scale > 0) canvas.setView(savedView);
+  else canvas.fit();
+  doc.view = canvas.getView();
+  initialized = true;
+  dirty = false;
+  backedUp = -1;
+  storageFailed = false;
+  if (save) requestSave();
+  else {
+    try {
+      localStorage.setItem('tikz-studio.active', doc.id);
+    } catch {}
+    info('Saved on this device');
+  }
+  if (hasSpecial(doc.source) || (!doc.objects.length && doc.source.trim() !== EMPTY.trim())) showSpecial();
+}
+function cancelPreview() {
+  clearTimeout(previewTimer);
+  previewEpoch++;
+  previewAbort?.abort();
+}
+function schedulePreview() {
+  cancelPreview();
+  refreshBackground();
+  if (specialView || !$('#preview-panel').hidden) {
+    $('#preview').dataset.stale = 'true';
+    compiledBoard.dataset.stale = 'true';
+    previewTimer = setTimeout(() => refreshPreview(), 600);
+  }
+}
+function setPreviewStatus(text, line) {
+  let caption = $('#compile-status');
+  if (!caption) {
+    caption = el('div', { id: 'compile-status', role: 'status' });
+    $('#preview').before(caption);
+  }
+  caption.replaceChildren(line ? button(text, () => focusLine(line)) : document.createTextNode(text));
+}
+async function refreshPreview() {
+  cancelPreview();
+  const epoch = previewEpoch,
+    source = doc.source,
+    assets = doc.assets,
+    controller = new AbortController();
+  previewAbort = controller;
+  compiledBoard.dataset.stale = 'true';
+  if (specialView && !compiledFigure.childElementCount) compiledFigure.textContent = 'Compiling TeX…';
+  setPreviewStatus(lastRenderedSource ? 'Updating preview…' : 'Compiling TeX…');
+  try {
+    const { compileTikz } = await import('./compiler.mjs');
+    if (epoch !== previewEpoch) return;
+    const { svg } = await compileTikz(source, { assets, signal: controller.signal });
+    if (epoch !== previewEpoch) return;
+    const img = el('img', { alt: 'Compiled TikZ figure' });
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    img.src = url;
+    $('#preview').replaceChildren(img);
+    const art = img.cloneNode();
+    art.onload = () => sizeCompiledFigure();
+    compiledFigure.replaceChildren(art);
+    sizeCompiledFigure();
+    compiledBoard.dataset.stale = 'false';
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = url;
+    lastRenderedSource = source;
+    $('#preview').dataset.stale = 'false';
+    setPreviewStatus('Compiled locally');
+  } catch (e) {
+    if (epoch === previewEpoch && e.name !== 'AbortError') {
+      if (specialView) {
+        boardControls.append(
+          button((lastRenderedSource ? 'Previous preview · ' : '') + 'Compile error · show source', () =>
+            focusLine(e.line || 1),
+          ),
+        );
+        if (!compiledFigure.childElementCount) compiledFigure.textContent = e.message;
+      }
+      setPreviewStatus(
+        (e.line ? 'Line ' + e.line + ' · ' : '') +
+          e.message +
+          (lastRenderedSource ? ' · Previous preview shown' : ''),
+        e.line,
+      );
+    }
+  }
+}
+function sizeCompiledFigure(command) {
+  const img = compiledFigure.querySelector('img');
+  if (!specialView || !img?.naturalWidth || !img.naturalHeight) return;
+  const padding = 2 * (parseFloat(getComputedStyle(img).paddingLeft) + 1);
+  const fit = Math.max(
+    0.05,
+    Math.min(
+      (compiledFigure.clientWidth * 0.85 - padding) / img.naturalWidth,
+      (compiledFigure.clientHeight * 0.85 - padding) / img.naturalHeight,
+    ),
+  );
+  if (command === 'fit' || command === 'fit-selection') compiledScale = null;
+  if (command === 'actual-size') compiledScale = 1;
+  if (command === 'zoom-in' || command === 'zoom-out')
+    compiledScale = Math.min(
+      32,
+      Math.max(0.05, (compiledScale ?? fit) * (command === 'zoom-in' ? 1.25 : 0.8)),
+    );
+  const scale = compiledScale ?? fit;
+  img.style.width = img.naturalWidth * scale + padding + 'px';
+  img.style.height = img.naturalHeight * scale + padding + 'px';
+  $('#zoom-level').textContent = Math.round(scale * 100) + '%';
+}
+new ResizeObserver(() => sizeCompiledFigure()).observe(compiledFigure);
+compiledFigure.addEventListener(
+  'wheel',
+  (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    sizeCompiledFigure(e.deltaY < 0 ? 'zoom-in' : 'zoom-out');
+  },
+  { passive: false },
+);
+function refreshBackground() {
+  const supported = hasSpecial(doc.source);
+  const blank = doc.source.replace(/\\(begin|end)\{tikzpicture\}|%[^\n]*|\s/g, '') === '';
+  specialView = !blank && !doc.objects.length;
+  compiledBoard.hidden = !specialView;
+  const name = supported === 'plot' ? 'Edit plot' : supported === 'diagram' ? 'Edit diagram' : 'Edit source';
+  boardControls.replaceChildren(
+    button(name, () => (supported ? action(supported) : setPanels('source', true))),
+  );
+  if (specialView) {
+    const run = () => (supported ? action(supported) : setPanels('source', true));
+    compiledFigure.ondblclick = run;
+  }
+  for (const b of drawingTools) b.disabled = specialView && b.dataset.tool !== 'select';
+  for (const b of document.querySelectorAll(
+    '[data-action="snap"],[data-action="snap-options"],[data-action="grid"]',
+  ))
+    b.disabled = specialView;
+  if (!specialView && initialized)
+    $('#zoom-level').textContent = Math.round((canvas.getView().scale / 37.79527559) * 100) + '%';
+  emptyState();
+}
+function showSpecial() {
+  refreshBackground();
+  if (specialView) {
+    refreshPreview();
+  } else setPanels('preview', true);
+}
+async function openFile(file) {
+  if (!file) return;
+  if (file.size > 48 * 1024 * 1024) throw new Error('Maximum file size is 48 MB.');
+  let next;
+  if (/\.zip$/i.test(file.name)) next = readProject(new Uint8Array(await file.arrayBuffer()));
+  else {
+    const text = await file.text();
+    if (text.includes('\0')) throw new Error('Open a TeX source file or a project ZIP.');
+    next = newDocument(file.name.replace(/\.(tex|tikz)$/i, ''), text);
+  }
+  await showDocument(next);
+}
+async function fileMenu() {
+  const box = $('#file-dialog'),
+    list = $('#document-list');
+  list.replaceChildren();
+  box.showModal();
+  await flushSave();
+  let items;
+  try {
+    items = await drafts();
+  } catch {
+    return;
+  }
+  if (items.length)
+    list.append(
+      el('h3', {}, 'On this device'),
+      ...items.slice(0, 30).map((item) =>
+        button(item.title || 'Untitled figure', async () => {
+          box.close();
+          await showDocument(item, false);
+        }),
+      ),
+    );
+}
+async function clipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    info('TikZ copied');
+  } catch {
+    const area = el('textarea', { value: text, rows: 8, readonly: true, 'aria-label': 'Copy TikZ source' });
+    modal('Copy TikZ', area);
+    area.focus();
+    area.select();
+  }
+}
+function examples() {
+  const samples = [
+    ['Tangent circles', geometryExample],
+    ['Commutative square', squareExample],
+    ['Parabola', plotExample],
+  ];
+  const list = el('div', { class: 'file-list' });
+  const box = modal('Examples', list);
+  samples.forEach(([title, src]) =>
+    list.append(
+      button(
+        title,
+        async () => {
+          box.close();
+          await showDocument(newDocument(title, src));
+        },
+        { class: 'file-item' },
+      ),
+    ),
+  );
+}
+
+import { commands } from './commands.mjs';
+import { combinedBounds, resolveRelations, labelPosition } from './geometry.mjs';
+function actionsDialog() {
+  const box = $('#actions-dialog'),
+    search = $('#action-search'),
+    results = $('#action-results');
+  function update() {
+    const q = search.value.toLowerCase().trim().split(/\s+/);
+    const tools = drawingTools.map((b) => [
+      'tool-' + b.dataset.tool,
+      b.getAttribute('aria-label'),
+      'drawing tool',
+    ]);
+    const matches = [...commands, ...tools].filter((entry) =>
+      q.every((word) => entry.join(' ').toLowerCase().includes(word)),
+    );
+    results.replaceChildren(
+      ...matches.map(([cmd, label]) =>
+        button(label, () => {
+          box.close();
+          action(cmd);
+        }),
+      ),
+    );
+    if (!matches.length) results.append(el('p', {}, 'No matching actions.'));
+  }
+  search.value = '';
+  search.oninput = update;
+  update();
+  box.showModal();
+  search.focus();
+  search.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      results.querySelector('button')?.click();
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      results.querySelector('button')?.focus();
+    }
+  };
+}
+function assetDialog() {
+  const list = el('div'),
+    input = el('input', { type: 'file', multiple: true });
+  const body = el('div', { class: 'workspace-form' }, field('Attach files', input), list);
+  function render() {
+    list.replaceChildren(
+      ...Object.keys(doc.assets).map((name) =>
+        el(
+          'div',
+          { class: 'field-actions' },
+          el('span', {}, name),
+          button('Remove', () => {
+            delete doc.assets[name];
+            requestSave();
+            schedulePreview();
+            render();
+          }),
+        ),
+      ),
+    );
+  }
+  input.onchange = async () => {
+    try {
+      const incoming = Array.from(input.files),
+        used = Object.values(doc.assets).reduce((n, b) => n + b.byteLength, 0);
+      if (used + incoming.reduce((n, f) => n + f.size, 0) > 40 * 1024 * 1024)
+        throw new Error('Project assets must fit within 40 MB.');
+      if (Object.keys(doc.assets).length + incoming.length > 297)
+        throw new Error('A project can contain up to 297 attachments.');
+      const names = new Set(Object.keys(doc.assets));
+      for (const f of incoming) {
+        if (!safePath(f.name) || ['main.tex', 'figure.tex', 'project.json'].includes(f.name))
+          throw new Error('Choose an asset with a simple, distinct filename.');
+        if (names.has(f.name)) throw new Error('An asset with that name already exists.');
+        names.add(f.name);
+      }
+      const owner = doc;
+      const additions = await Promise.all(
+        incoming.map(async (f) => [f.name, new Uint8Array(await f.arrayBuffer())]),
+      );
+      if (owner !== doc) return;
+      Object.assign(doc.assets, Object.fromEntries(additions));
+      requestSave();
+      render();
+      schedulePreview();
+    } catch (error) {
+      body.append(el('p', { role: 'alert' }, error.message));
+    }
+  };
+  render();
+  modal('Project assets', body);
+}
+function styleDialog() {
+  const styles = [...doc.source.matchAll(/(?:\\tikzset\s*\{\s*|[\[,]\s*)([\w /.:-]+?)\/\.style\s*=\s*\{/g)];
+  const list = el('div', { class: 'workspace-form' });
+  const box = modal('Named styles', list);
+  function styleForm(name, start, end) {
+    box.close();
+    const original = start === null ? 'draw=black' : doc.source.slice(start, end);
+    const id = el('input', { value: name, readonly: start !== null }),
+      value = el('input', { value: original });
+    const matches = name
+      ? doc.objects.filter((o) =>
+          doc.source
+            .slice(o.sourceStart, o.sourceEnd)
+            .match(/\[[^\]]+\]/)?.[0]
+            .slice(1, -1)
+            .split(',')
+            .some((s) => s.trim() === name),
+        )
+      : [];
+    const prior = [...selection];
+    canvas.setSelection(matches.map((o) => o.id));
+    const dialog = modal(
+      'Shared style',
+      el(
+        'div',
+        { class: 'workspace-form' },
+        field('Name', id),
+        field('TikZ options', value),
+        el('p', {}, matches.length + ' directly styled objects'),
+      ),
+      {
+        accept: () => {
+          if (!/^[\w -]+$/.test(id.value)) throw new Error('Use letters, numbers, hyphens, or spaces.');
+          if (start !== null) changeSource(doc.source.slice(0, start) + value.value + doc.source.slice(end));
+          else {
+            const begin = doc.source.indexOf('\\begin{tikzpicture}');
+            const pos = begin < 0 ? 0 : begin;
+            changeSource(
+              doc.source.slice(0, pos) +
+                '\\tikzset{' +
+                id.value +
+                '/.style={' +
+                value.value +
+                '}}\n' +
+                doc.source.slice(pos),
+            );
+          }
+        },
+      },
+    );
+    dialog.addEventListener('close', () => canvas.setSelection(prior));
+  }
+  for (const match of styles) {
+    const start = match.index + match[0].length;
+    let i = start,
+      depth = 1;
+    for (; i < doc.source.length && depth; i++) {
+      if (doc.source[i] === '\\') {
+        i++;
+        continue;
+      }
+      if (doc.source[i] === '{') depth++;
+      if (doc.source[i] === '}') depth--;
+    }
+    if (!depth) list.append(button(match[1].trim(), () => styleForm(match[1].trim(), start, i - 1)));
+  }
+  list.append(button('New style', () => styleForm('', null, null)));
+}
+function copySelection() {
+  if (!selection.length) {
+    clipboard(doc.source);
+    return;
+  }
+  try {
+    clipboard(selectionTikz(doc.source, doc.objects, selection));
+    return;
+  } catch {}
+  const snippet = doc.source;
+  const content = el(
+    'div',
+    { class: 'workspace-form' },
+    el(
+      'p',
+      {},
+      'This figure has shared definitions or named anchors. Copy the full figure to include its dependencies.',
+    ),
+  );
+  const b = modal('Copy selection', content);
+  content.append(
+    button('Copy complete figure', () => {
+      b.close();
+      clipboard(snippet);
+    }),
+  );
+}
+function scaleDialog() {
+  const objects = selectedObjects().length ? selectedObjects() : doc.objects,
+    b = combinedBounds(objects);
+  if (!b || !b.width) {
+    info('Select geometry with a measurable width.');
+    return;
+  }
+  const input = el('input', { type: 'number', step: 'any', min: 0.001, value: +b.width.toFixed(3) });
+  modal('Set figure width', field('Width (cm) · labels keep their size', input), {
+    accept: () => {
+      if (!input.reportValidity() || !(input.valueAsNumber > 0)) return false;
+      const factor = input.valueAsNumber / b.width,
+        ids = new Set(objects.map((o) => o.id)),
+        next = structuredClone(doc.objects);
+      for (const o of next) {
+        if (!ids.has(o.id)) continue;
+        for (const k of ['x', 'x2', 'c1x', 'c2x'])
+          if (Number.isFinite(o[k])) o[k] = b.x + (o[k] - b.x) * factor;
+        for (const k of ['y', 'y2', 'c1y', 'c2y'])
+          if (Number.isFinite(o[k])) o[k] = b.y + (o[k] - b.y) * factor;
+        for (const k of ['r', 'rx', 'ry']) if (Number.isFinite(o[k])) o[k] *= factor;
+        if (o.points)
+          o.points = o.points.map((p) => ({ x: b.x + (p.x - b.x) * factor, y: b.y + (p.y - b.y) * factor }));
+      }
+      sceneChange(next, 'Resized figure');
+      canvas.fit();
+    },
+  });
+}
+async function exportGraphic(kind) {
+  info('Compiling ' + kind.toUpperCase() + '…');
+  const currentDoc = doc;
+  const { compileTikz } = await import('./compiler.mjs');
+  cancelPreview();
+  try {
+    const result = await compileTikz(currentDoc.source, { assets: currentDoc.assets, output: kind });
+    download(
+      fileStem(currentDoc.title) + '.' + kind,
+      kind === 'svg' ? result.svg : result.pdf,
+      kind === 'svg' ? 'image/svg+xml' : 'application/pdf',
+    );
+    info(kind.toUpperCase() + ' downloaded');
+  } finally {
+    if (
+      doc === currentDoc &&
+      lastRenderedSource !== doc.source &&
+      (specialView || !$('#preview-panel').hidden)
+    )
+      schedulePreview();
+  }
+}
+function specialized(kind) {
+  const editor = kind === 'plot' ? plotEditor : diagramEditor;
+  editor(doc.source, async (source, insert) => {
+    if (insert && doc.source.trim() !== EMPTY.trim())
+      await showDocument(newDocument(kind === 'plot' ? 'Plot' : 'Commutative diagram', source));
+    else {
+      changeSource(source);
+      showSpecial();
+    }
+  });
+}
+async function action(command, options = {}) {
+  if (!command) return;
+  try {
+    if (command.startsWith('tool-')) {
+      if (specialView) {
+        setPanels('source', true);
+        return;
+      }
+      changeTool(command.slice(5));
+      return;
+    }
+    if (command !== 'file' && $('#file-dialog').open) $('#file-dialog').close();
+    switch (command) {
+      case 'actions':
+        actionsDialog();
+        break;
+      case 'file':
+        await fileMenu();
+        break;
+      case 'examples':
+        examples();
+        break;
+      case 'new':
+        await showDocument(newDocument());
+        break;
+      case 'open':
+        $('#file-input').click();
+        break;
+      case 'source':
+        setPanels('source', $('#source-panel').hidden);
+        break;
+      case 'close-source':
+        setPanels('source', false);
+        break;
+      case 'inspector':
+        setPanels('inspector', $('#inspector-panel').hidden);
+        break;
+      case 'preview':
+        setPanels('preview', true);
+        break;
+      case 'close-preview':
+        setPanels('preview', false);
+        break;
+      case 'undo':
+        history(true);
+        break;
+      case 'redo':
+        history(false);
+        break;
+      case 'copy':
+        await clipboard(doc.source);
+        break;
+      case 'copy-selection':
+        copySelection();
+        break;
+      case 'duplicate':
+        canvas.action(command, { reservedNames: reservedNodeNames() });
+        break;
+      case 'save-project':
+        download(fileStem(doc.title) + '.tikz.zip', projectZip(doc, standalone), 'application/zip');
+        backedUp = generation;
+        info('Project downloaded');
+        break;
+      case 'assets':
+        assetDialog();
+        break;
+      case 'export-tex':
+        download(fileStem(doc.title) + '.tex', standalone(doc.source), 'application/x-tex');
+        info('TeX downloaded');
+        break;
+      case 'export-svg':
+      case 'export-pdf':
+        await exportGraphic(command.slice(7));
+        break;
+      case 'snap':
+        snap = !snap;
+        canvas.setSnap(snap);
+        uiPressed(command, snap);
+        break;
+      case 'snap-options': {
+        const body = el('div', { class: 'workspace-form' });
+        for (const [k, label] of [
+          ['geometry', 'Geometry and contact points'],
+          ['guides', 'Alignment and equal spacing'],
+          ['grid', 'Grid points'],
+        ]) {
+          const cb = el('input', { type: 'checkbox', checked: snapOptions[k] });
+          cb.onchange = () => {
+            snapOptions[k] = cb.checked;
+            canvas.setSnapOptions(snapOptions);
+          };
+          body.append(field(label, cb));
+        }
+        modal('Snapping', body);
+        break;
+      }
+      case 'about': {
+        modal(
+          'TikZ Studio',
+          el(
+            'div',
+            { class: 'workspace-form' },
+            el('p', {}, 'Figures stay on this device. Download a project for a portable backup.'),
+            el(
+              'a',
+              {
+                href: 'https://github.com/zengrf/zengrf.github.io/tree/main/tikz',
+                target: '_blank',
+                rel: 'noopener',
+              },
+              'Source code and licenses',
+            ),
+            el('a', { href: 'https://tikz.dev/', target: '_blank', rel: 'noopener' }, 'PGF/TikZ manual'),
+          ),
+        );
+        break;
+      }
+      case 'grid':
+        grid = !grid;
+        canvas.setGrid(grid);
+        uiPressed(command, grid);
+        break;
+      case 'objects':
+        setPanels('inspector', true);
+        if (inspector.querySelector('details')) inspector.querySelector('details').open = true;
+        break;
+      case 'styles':
+        styleDialog();
+        break;
+      case 'size':
+        scaleDialog();
+        break;
+      case 'diagram':
+      case 'plot':
+        specialized(command);
+        break;
+      case 'keys':
+        modal(
+          'Keyboard shortcuts',
+          el(
+            'dl',
+            { class: 'shortcut-list' },
+            ...Object.entries({
+              Tools:
+                'V Select · H Pan · P Point · L Line · A Arrow · C Circle · R Rectangle · B Curve · T Label',
+              Canvas: 'Space-drag to pan · arrow keys to nudge · Esc to cancel',
+              Actions: '/ or Ctrl/⌘ K',
+              History: 'Ctrl/⌘ Z · Shift Ctrl/⌘ Z',
+              Files: 'Ctrl/⌘ S downloads a portable project',
+            }).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]),
+          ),
+        );
+        break;
+      case 'precision':
+        precision({ length: 1, angle: 0 });
+        break;
+      case 'zoom-in':
+      case 'zoom-out':
+      case 'fit':
+      case 'fit-selection':
+      case 'actual-size':
+        if (specialView) sizeCompiledFigure(command);
+        else canvas.action(command);
+        break;
+      default:
+        canvas.action(command, options);
+    }
+  } catch (error) {
+    if (error.name !== 'AbortError') {
+      info(error.message);
+      if (command.startsWith('export-')) modal('Export', el('p', {}, error.message));
+    }
+  }
+}
+document.addEventListener('click', (event) => {
+  const btn = event.target.closest('button[data-tool],button[data-action]');
+  if (!btn || btn.disabled) return;
+  if (btn.dataset.tool) {
+    changeTool(btn.dataset.tool);
+    $('#canvas').focus({ preventScroll: true });
+  } else action(btn.dataset.action);
+});
+sourceField.addEventListener('input', () => changeSource(sourceField.value, { typing: true }));
+sourceField.addEventListener('select', () => {
+  if (document.activeElement !== sourceField) return;
+  const pos = sourceField.selectionStart,
+    obj = doc.objects.find((o) => o.sourceStart <= pos && pos < o.sourceEnd);
+  if (obj) {
+    selection = [obj.id];
+    canvas.setSelection(selection);
+    refreshInspector();
+  }
+});
+$('#paper-width').onchange = (e) => {
+  doc.paper = Number(e.target.value);
+  canvas.setPaperWidth(doc.paper);
+  requestSave();
+};
+$('#document-title').onchange = (e) => {
+  doc.title = e.target.value.trim() || 'Untitled figure';
+  e.target.value = doc.title;
+  requestSave();
+};
+$('#file-input').onchange = async (e) => {
+  try {
+    await openFile(e.target.files[0]);
+  } catch (error) {
+    info(error.message);
+  }
+  e.target.value = '';
+};
+const area = $('#canvas-area');
+area.ondragover = (e) => e.preventDefault();
+area.ondrop = async (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  try {
+    if (file) await openFile(file);
+    else {
+      const text = e.dataTransfer.getData('text/plain');
+      if (text.trim()) await showDocument(newDocument('Dropped figure', text));
+    }
+  } catch (error) {
+    info(error.message);
+  }
+};
+const isInput = (target) => target.closest('input,textarea,select,[contenteditable=true]');
+const objectClipboardType = 'application/x-tikz-studio-objects+json';
+function copyObjects(event) {
+  if (
+    isInput(event.target) ||
+    document.querySelector('dialog[open]') ||
+    !selection.length ||
+    window.getSelection()?.toString() ||
+    !event.clipboardData
+  )
+    return;
+  const objects = selectedObjects();
+  let text;
+  try {
+    text = selectionTikz(doc.source, doc.objects, selection);
+  } catch {
+    text = doc.source;
+  }
+  event.clipboardData.setData('text/plain', text);
+  event.clipboardData.setData(objectClipboardType, JSON.stringify({ version: 1, objects }));
+  event.preventDefault();
+  if (event.type === 'cut') canvas.action('delete');
+  else info('Selection copied');
+}
+document.addEventListener('copy', copyObjects);
+document.addEventListener('cut', copyObjects);
+document.addEventListener('paste', (e) => {
+  if (isInput(e.target) || document.querySelector('dialog[open]')) return;
+  const payload = e.clipboardData?.getData(objectClipboardType);
+  if (payload && payload.length < 16 * 1024 * 1024 && !specialView) {
+    try {
+      const data = JSON.parse(payload);
+      if (
+        data.version === 1 &&
+        data.objects?.length &&
+        Array.isArray(data.objects) &&
+        data.objects.every(
+          (o) =>
+            o &&
+            typeof o.id === 'string' &&
+            typeof o.type === 'string' &&
+            Number.isFinite(o.x) &&
+            Number.isFinite(o.y),
+        )
+      ) {
+        if (canvas.action('paste-objects', { objects: data.objects, reservedNames: reservedNodeNames() })) {
+          e.preventDefault();
+          return;
+        }
+      }
+    } catch {}
+  }
+  const text = e.clipboardData?.getData('text/plain');
+  if (text && /\\(?:begin|draw|path|node|coordinate|fill)/.test(text)) {
+    e.preventDefault();
+    showDocument(newDocument('Pasted figure', text));
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.isComposing || document.querySelector('dialog[open]')) return;
+  const key = e.key.toLowerCase(),
+    mod = e.ctrlKey || e.metaKey;
+  if (mod && key === 's') {
+    e.preventDefault();
+    action('save-project');
+    return;
+  }
+  if (e.target === sourceField && mod && key === 'z') {
+    e.preventDefault();
+    history(!e.shiftKey);
+    return;
+  }
+  if (isInput(e.target) || e.defaultPrevented) return;
+  let cmd;
+  if (mod)
+    cmd = {
+      z: e.shiftKey ? 'redo' : 'undo',
+      y: 'redo',
+      a: 'select-all',
+      d: 'duplicate',
+      k: 'actions',
+      o: 'open',
+    }[key];
+  else if (key === '/') cmd = 'actions';
+  else if (key === 'delete' || key === 'backspace') cmd = 'delete';
+  else if (!e.altKey && !e.shiftKey)
+    cmd = {
+      v: 'tool-select',
+      h: 'tool-pan',
+      p: 'tool-point',
+      l: 'tool-line',
+      a: 'tool-arrow',
+      c: 'tool-circle',
+      r: 'tool-rect',
+      b: 'tool-curve',
+      t: 'tool-label',
+      f: 'fit',
+    }[key];
+  if (cmd) {
+    e.preventDefault();
+    action(cmd);
+  }
+});
+window.addEventListener('pagehide', flushSave);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushSave();
+});
+async function initialize() {
+  let restored;
+  try {
+    const items = await drafts();
+    let last;
+    try {
+      last = localStorage.getItem('tikz-studio.active');
+    } catch {}
+    restored = items.find((x) => x.id === last) || items[0];
+  } catch {}
+  await showDocument(restored || newDocument(), !restored);
+  canvas.setSnap(snap);
+  canvas.setGrid(grid);
+  uiPressed('snap', snap);
+  uiPressed('grid', grid);
+  document.documentElement.dataset.ready = 'true';
+}
+initialize().catch((e) => info('Could not open figure: ' + e.message));

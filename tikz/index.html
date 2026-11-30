@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#30251b">
+  <meta name="description" content="Draw mathematical figures in your browser and copy editable TikZ for your paper.">
+  <title>TikZ Studio · Michael R. Zeng</title>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      try {
+        const time = localStorage.getItem('site.time-theme');
+        const clock = new Date();
+        const hour = clock.getHours() + clock.getMinutes() / 60;
+        const automatic = hour >= 7 && hour < 16 ? 'day' : (hour >= 5 && hour < 19.5 ? 'dusk' : 'night');
+        root.dataset.time = ['day', 'dusk', 'night'].includes(time) ? time : automatic;
+        if (localStorage.getItem('site.lang') === 'zh-Hans') root.dataset.material = 'lacquer';
+      } catch (_) { /* Storage is optional. */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="../slides/kiwari-starter/lib/fonts.css">
+  <link rel="stylesheet" href="./editor.css">
+  <script defer src="./offline.js"></script>
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <svg width="0" height="0" class="icon-bank" aria-hidden="true" focusable="false"><defs>
+    <symbol id="i-select" viewBox="0 0 24 24"><path d="m5 3 13 10-7 .8-3.1 6.4z"/></symbol>
+    <symbol id="i-pan" viewBox="0 0 24 24"><path d="M7 12V7a1.5 1.5 0 0 1 3 0v4-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v6c0 5-2.4 7.5-6.6 7.5-2.2 0-4.1-1.1-5.3-3l-3.3-5a1.7 1.7 0 0 1 2.5-2.2L9 13"/></symbol>
+    <symbol id="i-point" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></symbol>
+    <symbol id="i-line" viewBox="0 0 24 24"><path d="m6 18 12-12"/><circle cx="4.5" cy="19.5" r="1.5"/><circle cx="19.5" cy="4.5" r="1.5"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m4 20 15-15M11 5h8v8"/></symbol>
+    <symbol id="i-rect" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14"/></symbol>
+    <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
+    <symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6"/></symbol>
+    <symbol id="i-curve" viewBox="0 0 24 24"><path d="M3 18C7 18 5 5 12 5S16 17 21 17"/><rect x="10.5" y="3.5" width="3" height="3" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-path" viewBox="0 0 24 24"><path d="m4 16 7-11 9 8-6 6"/><path d="M2 14.5h3v3H2zm7.5-11h3v3h-3zm9 8h3v3h-3zm-6 6h3v3h-3z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-label" viewBox="0 0 24 24"><path d="M3 7V5h14v2m-7-2v14m-3 0h6m2-4c2-3 3-2 4 0l2 3m0-5-5 6"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M13.5 3H5v18h14V8.5zM13 3v6h6M8 13h7m-7 4h6"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="m8 5-5 5 5 5m-5-5h11a5 5 0 1 1 0 10"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 5 5 5-5 5m5-5H10a5 5 0 1 0 0 10"/></symbol>
+    <symbol id="i-source" viewBox="0 0 24 24"><path d="m7 6-5 6 5 6m10-12 5 6-5 6m-4-15-2 18"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8 8h12v13H8zM16 8V3H3v13h5"/></symbol>
+    <symbol id="i-actions" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="i-inspector" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
+    <symbol id="i-snap" viewBox="0 0 24 24"><path d="M4 4h5v9a3 3 0 0 0 6 0V4h5v9a8 8 0 0 1-16 0zM4 8h5m6 0h5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><path d="M8 3v18m8-18v18M3 8h18M3 16h18"/></symbol>
+    <symbol id="i-zoom-in" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></symbol>
+    <symbol id="i-zoom-out" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/><rect x="7" y="8" width="10" height="8"/></symbol>
+    <symbol id="i-width" viewBox="0 0 24 24"><path d="M2.5 6v12m19-12v12M5 12h14m-11-3-3 3 3 3m8-6 3 3-3 3"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-preview" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="2.7"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 4v16m-8-8h16"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 18.5V5h6l2 2h10v2M3 18.5 6.5 10H22l-3.5 8.5z"/></symbol>
+    <symbol id="i-examples" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7m-6-7h17"/></symbol>
+  </defs></svg>
+  <a class="skip-link" href="#canvas">Skip to drawing</a>
+  <div class="studio">
+    <header class="beam">
+      <div class="masthead">
+        <a class="home-link" href="../" title="Michael R. Zeng · Home" aria-label="Michael R. Zeng · Home"><span class="site-mark" aria-hidden="true"></span></a>
+        <h1>Tik<span class="wordmark-z">Z</span> Studio</h1>
+      </div>
+      <div class="document-label"><label class="sr-only" for="document-title">Figure name</label><input id="document-title" value="Untitled figure" type="text" autocomplete="off" maxlength="160" spellcheck="false"></div>
+      <nav class="main-actions" aria-label="Document controls">
+        <button type="button" data-action="file" class="beam-button" aria-label="File" title="File" aria-haspopup="dialog" aria-controls="file-dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-file"></use></svg><span>File</span></button>
+        <div class="history"><button type="button" data-action="undo" class="beam-button icon-only" aria-label="Undo" title="Undo" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo"></use></svg></button><button type="button" data-action="redo" class="beam-button icon-only" aria-label="Redo" title="Redo" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-redo"></use></svg></button></div>
+        <button type="button" data-action="source" class="beam-button" aria-label="Source" title="Source" aria-controls="source-panel" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-source"></use></svg><span>Source</span></button>
+        <button type="button" data-action="copy" class="copy-button" aria-label="Copy TikZ" title="Copy TikZ" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"></use></svg><span>Copy TikZ</span></button>
+      </nav>
+    </header>
+    <div class="joinery" aria-hidden="true"></div>
+    <main class="workbench" aria-label="Figure editor">
+      <nav class="tool-rail" aria-label="Drawing tools">
+        <div class="rail-scroll">
+          <div class="tool-group"><button type="button" class="tool" data-tool="select" aria-label="Select" title="Select" aria-pressed="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-select"></use></svg><span>Select</span></button>
+            <button type="button" class="tool" data-tool="pan" aria-label="Pan" title="Pan" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-pan"></use></svg><span>Pan</span></button></div>
+          <div class="tool-group"><button type="button" class="tool" data-tool="point" aria-label="Point" title="Point" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-point"></use></svg><span>Point</span></button>
+            <button type="button" class="tool" data-tool="line" aria-label="Line" title="Line" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-line"></use></svg><span>Line</span></button>
+            <button type="button" class="tool" data-tool="arrow" aria-label="Arrow" title="Arrow" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-arrow"></use></svg><span>Arrow</span></button>
+            <button type="button" class="tool" data-tool="curve" aria-label="Curve" title="Curve" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-curve"></use></svg><span>Curve</span></button>
+            <button type="button" class="tool" data-tool="path" aria-label="Path" title="Path" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-path"></use></svg><span>Path</span></button></div>
+          <div class="tool-group"><button type="button" class="tool" data-tool="rect" aria-label="Rectangle" title="Rectangle" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-rect"></use></svg><span>Rectangle</span></button>
+            <button type="button" class="tool" data-tool="circle" aria-label="Circle" title="Circle" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-circle"></use></svg><span>Circle</span></button>
+            <button type="button" class="tool" data-tool="ellipse" aria-label="Ellipse" title="Ellipse" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ellipse"></use></svg><span>Ellipse</span></button></div>
+          <div class="tool-group"><button type="button" class="tool" data-tool="label" aria-label="Math label" title="Math label" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-label"></use></svg><span>Math label</span></button></div>
+        </div>
+      </nav>
+      <section id="canvas-area" class="drawing-bay" aria-label="Drawing surface">
+        <div class="board-frame">
+          <svg id="canvas" xmlns="http://www.w3.org/2000/svg" role="application" tabindex="0" aria-label="Figure canvas"></svg>
+          <div class="empty-state" id="empty-state" hidden>
+            <p>Start a figure</p>
+            <div>
+              <button type="button" data-action="open" class="quiet-action" aria-label="Open .tex" title="Open .tex" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-open"></use></svg><span>Open .tex</span></button><button type="button" data-action="examples" class="quiet-action" aria-label="Examples" title="Examples" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-examples"></use></svg><span>Examples</span></button>
+            </div>
+          </div>
+        </div>
+        <div class="canvas-controls" aria-label="Workspace tools">
+          <button type="button" data-action="actions" class="utility-button" aria-label="Actions" title="Actions" aria-haspopup="dialog" aria-controls="actions-dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-actions"></use></svg><span>Actions</span></button>
+          <button type="button" data-action="inspector" class="utility-button" aria-label="Inspector" title="Inspector" aria-controls="inspector-panel" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-inspector"></use></svg><span>Inspector</span></button>
+        </div>
+      </section>
+      <aside id="inspector-panel" class="side-panel" aria-labelledby="inspector-title" hidden>
+        <header class="panel-heading"><h2 id="inspector-title">Inspector</h2><button type="button" data-action="inspector" class="panel-close" aria-label="Close inspector" title="Close inspector" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"></use></svg></button></header>
+        <div id="inspector" class="panel-body"></div>
+      </aside>
+      <aside id="source-panel" class="side-panel source-panel" aria-labelledby="source-title" hidden>
+        <header class="panel-heading"><h2 id="source-title">TikZ source</h2><button type="button" data-action="preview" class="panel-button" aria-label="Preview" title="Preview" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-preview"></use></svg><span>Preview</span></button><button type="button" data-action="close-source" class="panel-close" aria-label="Close source" title="Close source" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"></use></svg></button></header>
+        <textarea id="source" aria-label="TikZ source" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+        <div id="diagnostics" aria-live="polite"></div>
+      </aside>
+      <aside id="preview-panel" class="side-panel preview-panel" aria-labelledby="preview-title" hidden>
+        <header class="panel-heading"><h2 id="preview-title">TeX preview</h2><button type="button" data-action="close-preview" class="panel-close" aria-label="Close preview" title="Close preview" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"></use></svg></button></header>
+        <div id="preview" class="preview-output"></div>
+      </aside>
+    </main>
+    <footer class="statusbar">
+      <div class="save-status"><span class="state-dot" aria-hidden="true"></span><span id="status" role="status" aria-live="polite"></span></div>
+      <div class="view-controls" role="group" aria-label="Canvas settings">
+        <button type="button" data-action="snap" class="view-button" aria-label="Snap" title="Snap" aria-pressed="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-snap"></use></svg><span>Snap</span></button><button type="button" data-action="snap-options" class="view-button snap-options" title="Snap settings" aria-label="Snap settings" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button><button type="button" data-action="grid" class="view-button" aria-label="Grid" title="Grid" aria-pressed="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-grid"></use></svg><span>Grid</span></button>
+        <label class="paper-control" title="Paper width"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-width"></use></svg><span class="sr-only">Paper width</span><select id="paper-width"><option value="8.5">85 mm</option><option value="12">120 mm</option><option value="17">170 mm</option><option value="21" selected>210 mm</option></select></label>
+        <div class="zoom-group"><button type="button" data-action="zoom-out" class="view-button" aria-label="Zoom out" title="Zoom out" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-zoom-out"></use></svg></button><output id="zoom-level" aria-label="Zoom">100%</output><button type="button" data-action="zoom-in" class="view-button" aria-label="Zoom in" title="Zoom in" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-zoom-in"></use></svg></button><button type="button" data-action="fit" class="view-button" aria-label="Fit figure" title="Fit figure" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-fit"></use></svg></button></div>
+      </div>
+    </footer>
+  </div>
+  <dialog id="actions-dialog" class="studio-dialog" aria-labelledby="actions-title">
+    <header class="panel-heading"><h2 id="actions-title">Actions</h2><form method="dialog"><button class="panel-close" aria-label="Close actions"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"></use></svg></button></form></header>
+    <div class="search-field"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-actions"></use></svg><input id="action-search" type="search" autocomplete="off" aria-label="Search actions" placeholder="Search tools and commands…" autofocus></div>
+    <div id="action-results" class="action-results"></div>
+  </dialog>
+  <dialog id="file-dialog" class="studio-dialog file-dialog" aria-labelledby="file-title">
+    <header class="panel-heading"><h2 id="file-title">File</h2><form method="dialog"><button class="panel-close" aria-label="Close file menu"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"></use></svg></button></form></header>
+    <div class="file-list">
+      <button type="button" data-action="new" class="file-item" aria-label="New figure" title="New figure" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-new"></use></svg><span>New figure</span></button>
+      <button type="button" data-action="open" class="file-item" aria-label="Open file…" title="Open file…" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-open"></use></svg><span>Open file…</span></button>
+      <button type="button" data-action="examples" class="file-item" aria-label="Examples" title="Examples" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-examples"></use></svg><span>Examples</span></button>
+      <button type="button" data-action="save-project" class="file-item" aria-label="Save project" title="Save project" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"></use></svg><span>Save project</span></button>
+      <button type="button" data-action="export-tex" class="file-item" aria-label="Download .tex" title="Download .tex" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-source"></use></svg><span>Download .tex</span></button>
+      <button type="button" data-action="export-svg" class="file-item" aria-label="Download SVG" title="Download SVG" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"></use></svg><span>Download SVG</span></button>
+      <button type="button" data-action="export-pdf" class="file-item" aria-label="Download PDF" title="Download PDF" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"></use></svg><span>Download PDF</span></button>
+    </div>
+    <div id="document-list" class="document-list"></div>
+  </dialog>
+  <input type="file" id="file-input" hidden accept=".tex,.tikz,.json,.zip">
+  <noscript>TikZ Studio requires JavaScript to draw and edit figures.</noscript>
+</body>
+</html>

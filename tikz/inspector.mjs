@@ -1,0 +1,213 @@
+import { el, button, field, numberField, choice } from './dom.mjs';
+import { translate } from './geometry.mjs';
+
+export function drawInspector(root, doc, ids, api) {
+  const selected = doc.objects.filter((obj) => ids.includes(obj.id)),
+    one = selected.length === 1 ? selected[0] : null;
+  const parts = [];
+  const section = (name, ...content) =>
+    el('section', { class: 'ins-section' }, el('h3', {}, name), ...content);
+  const actions = (pairs, options) =>
+    el(
+      'div',
+      { class: 'field-actions' },
+      ...pairs.map(([label, cmd]) => {
+        const b = button(label, () => {
+          api.clearPreview();
+          api.act(cmd, options?.());
+        });
+        if (/^(align-|distribute-|space-|center-page)/.test(cmd)) {
+          for (const event of ['focus', 'pointerenter'])
+            b.addEventListener(event, () => api.preview(cmd, options?.()));
+          for (const event of ['blur', 'pointerleave']) b.addEventListener(event, api.clearPreview);
+        }
+        return b;
+      }),
+    );
+  function update(mutator, reason = 'Edit properties') {
+    const objects = structuredClone(doc.objects);
+    for (const o of objects) if (ids.includes(o.id)) mutator(o);
+    api.change(objects, reason);
+  }
+  if (one?.constraint || one?.startRef || one?.endRef || one?.anchorRef) {
+    const ref = (key) => doc.objects.find((o) => o.id === key);
+    const links = [
+      one.constraint?.a,
+      one.constraint?.b,
+      one.startRef?.id,
+      one.endRef?.id,
+      one.anchorRef?.id,
+    ].filter(Boolean);
+    parts.push(
+      section(
+        'Relationship',
+        el(
+          'p',
+          {},
+          one.unresolved
+            ? 'Undefined for these inputs'
+            : one.constraint?.type?.replaceAll('-', ' ') || 'Attached anchor',
+        ),
+        el(
+          'div',
+          { class: 'field-actions' },
+          ...Array.from(new Set(links)).map((id) =>
+            button(ref(id)?.name || ref(id)?.type || 'Parent', () => api.select([id])),
+          ),
+        ),
+      ),
+    );
+  }
+  if (one) {
+    const position = el('div', { class: 'fields' });
+    for (const k of ['x', 'y'])
+      position.append(
+        numberField(k + ' (cm)', one[k], (value) =>
+          update((o) => translate(o, { x: k === 'x' ? value - o.x : 0, y: k === 'y' ? value - o.y : 0 })),
+        ),
+      );
+    parts.push(section(one.name || one.type[0].toUpperCase() + one.type.slice(1), position));
+    const sizes = el('div', { class: 'fields' });
+    for (const [key, label] of [
+      ['r', 'Radius'],
+      ['rx', 'Radius x'],
+      ['ry', 'Radius y'],
+      ['x2', 'End x'],
+      ['y2', 'End y'],
+      ['c1x', 'Control 1 x'],
+      ['c1y', 'Control 1 y'],
+      ['c2x', 'Control 2 x'],
+      ['c2y', 'Control 2 y'],
+    ]) {
+      if (Number.isFinite(one[key]))
+        sizes.append(
+          numberField(
+            label,
+            one[key],
+            (v) => update((o) => (o[key] = v)),
+            key.startsWith('r') ? { min: 0.001 } : {},
+          ),
+        );
+    }
+    if (sizes.childNodes.length) parts.push(sizes);
+    parts.push(button(one.text ? 'Edit label' : 'Add label', () => api.edit(one.id)));
+    if (['line', 'arrow', 'curve'].includes(one.type)) {
+      if (one.text)
+        parts.push(
+          numberField('Label position', one.labelPos ?? 0.5, (v) => update((o) => (o.labelPos = v)), {
+            min: 0,
+            max: 1,
+          }),
+          button('Flip label side', () => update((o) => (o.labelSide = -(o.labelSide || 1)))),
+        );
+      parts.push(actions([['Reverse direction', 'reverse']]));
+    }
+  }
+  if (selected.length) {
+    const colorValue = (value) => (/^#[0-9a-f]{6}$/i.test(value || '') ? value : '#4a3426');
+    const stroke = el('input', { type: 'color', value: colorValue(selected[0].stroke) }),
+      fill = el('input', { type: 'color', value: colorValue(selected[0].fill) });
+    stroke.onchange = () => update((o) => (o.stroke = stroke.value));
+    fill.onchange = () => update((o) => (o.fill = fill.value));
+    const dash = el('input', { type: 'checkbox', checked: !!selected[0].dashed });
+    dash.onchange = () => update((o) => (o.dashed = dash.checked));
+    parts.push(
+      section(
+        'Appearance',
+        el('div', { class: 'fields' }, field('Stroke', stroke), field('Fill', fill)),
+        numberField('Line weight (pt)', selected[0].width ?? 0.4, (v) => update((o) => (o.width = v)), {
+          min: 0.01,
+          max: 60,
+        }),
+        el(
+          'div',
+          { class: 'field-actions' },
+          field('Dashed', dash),
+          button('Clear fill', () => update((o) => (o.fill = 'none'))),
+        ),
+      ),
+    );
+    const align = el(
+      'select',
+      { 'aria-label': 'Align relative to' },
+      ...['selection', 'key', 'page'].map((v, i) =>
+        el('option', { value: v }, ['Selection', 'Last selected object', 'Page'][i]),
+      ),
+    );
+    align.onchange = () => api.markKey(align.value === 'key');
+    parts.push(
+      section(
+        'Layout',
+        field('Relative to', align),
+        actions(
+          [
+            ['Left', 'align-left'],
+            ['Centers ↔', 'align-center-x'],
+            ['Right', 'align-right'],
+            ['Top', 'align-top'],
+            ['Centers ↕', 'align-center-y'],
+            ['Bottom', 'align-bottom'],
+          ],
+          () => ({ reference: align.value }),
+        ),
+        actions([['Center on page', 'center-page']]),
+        ...(selected.length > 2
+          ? [
+              actions([
+                ['Equal gaps ↔', 'space-x'],
+                ['Equal gaps ↕', 'space-y'],
+                ['Equal centers ↔', 'distribute-x'],
+                ['Equal centers ↕', 'distribute-y'],
+              ]),
+            ]
+          : []),
+      ),
+    );
+    if (selected.length === 2) {
+      const ops = [
+        ['Intersections', 'intersections'],
+        ['Keep x aligned', 'keep-aligned-x'],
+        ['Keep y aligned', 'keep-aligned-y'],
+      ];
+      if (selected.every((o) => o.type === 'circle'))
+        ops.unshift(['Common tangents', 'common-tangents'], ['Keep tangent', 'keep-tangent']);
+      parts.push(section('Construction', actions(ops)));
+    }
+    parts.push(
+      section(
+        'Selection',
+        actions([
+          ['Duplicate', 'duplicate'],
+          ['Detach', 'detach'],
+          ['Delete', 'delete'],
+        ]),
+      ),
+    );
+  }
+  if (!selected.length) {
+    parts.push(
+      section(
+        'Insert',
+        actions([
+          ['Commutative diagram', 'diagram'],
+          ['Plot', 'plot'],
+        ]),
+      ),
+    );
+  }
+  if (doc.objects.length) {
+    const list = el(
+      'details',
+      { class: 'object-list' },
+      el('summary', {}, 'Objects (' + doc.objects.length + ')'),
+    );
+    for (const [i, o] of doc.objects.entries())
+      list.append(
+        button((o.name || o.text || o.type) + ' · ' + (i + 1), () => api.select([o.id]), {
+          'aria-pressed': String(ids.includes(o.id)),
+        }),
+      );
+    parts.push(list);
+  }
+  root.replaceChildren(...parts);
+}
