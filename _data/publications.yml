@@ -22,6 +22,8 @@
   key: ai-math
   entries:
     - >-
+      PatternMiner: Automated Mathematical Discovery Through LLM-Guided Training and Interpretation of Small Models, with Junaid Hasan, Xuanyu Yang, Emily Xia Meng, and Henry Kvinge. 2026. [arXiv:2611.33966](https://arxiv.org/abs/2611.33966) · [Code and experiment records](https://github.com/uw-math-ai/PatternMiner).
+    - >-
       To Infinite and Beyond: How Neural Networks Learn Compact Lie Groups, a Mechanistic Study, with Junaid Hasan. Accepted at *NeurIPS 2026 Workshop on Interpretability for Discovery*. [OpenReview](https://openreview.net/forum?id=fosUuKztgI).
     - >-
       Anytime-Valid FDR Control for Fixed Formulaic Alpha Registries. Accepted at *NeurIPS 2026 Workshop on E-values: From Statistics To ML*. [OpenReview](https://openreview.net/forum?id=O7FsP3r5VJ).
