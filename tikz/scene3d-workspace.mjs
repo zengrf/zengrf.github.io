@@ -782,16 +782,31 @@ export function mountSceneWorkspace(
       el('h3', {}, 'Worked scenes'),
     );
     for (const [label, builder, file] of [
+      [
+        'The 27 lines on the Clebsch cubic',
+        async () => (await import('./clebsch-example.mjs')).clebschCubic(),
+        'the-27-lines-on-the-clebsch-cubic',
+      ],
+      [
+        'Tropical quartic and its Newton subdivision',
+        async () => (await import('./duality-examples.mjs')).tropicalQuarticDuality(),
+        'tropical-quartic-and-its-newton-subdivision',
+      ],
       ['Oblique ellipsoid section', obliqueSection, 'oblique-ellipsoid-section'],
       ['Trefoil on a torus', torusKnot, 'trefoil-on-a-torus'],
       ['Frenet frame of a helix', frenetFrame, 'frenet-frame-of-a-helix'],
     ]) {
-      const b = button('', () => {
+      const b = button('', async () => {
         if (model.objects.length) return;
-        const next = builder();
-        selected = new Set([next.objects[0].id]);
-        tab = 'properties';
-        if (setModel(next)) viewAction('fit');
+        try {
+          const next = await builder();
+          if (dead || model.objects.length) return;
+          selected = new Set([next.objects[0].id]);
+          tab = 'properties';
+          if (setModel(next)) viewAction('fit');
+        } catch (err) {
+          report(err.message);
+        }
       });
       b.append(
         el('img', {
@@ -962,6 +977,50 @@ export function mountSceneWorkspace(
       const o = first(),
         name = el('input', { type: 'text', value: o.name, 'aria-label': 'Object name', class: 's3-name' });
       name.onchange = () => updateObject((item) => (item.name = name.value), true, true);
+      const flip =
+        o.kind === 'segment' && /^flip-([1-6]{2}-[1-6]{2}-[1-6]{2})_([1-6]{2}-[1-6]{2}-[1-6]{2})$/.exec(o.id);
+      if (
+        flip &&
+        flip.slice(1).every((key) => model.objects.some((s) => s.id === 'seed-' + key && s.kind === 'point'))
+      ) {
+        panel.append(
+          button(
+            'Explore cluster flip…',
+            async () => {
+              if (!ready()) return;
+              try {
+                const [{ exchangePanel }, { openInsetEditor }] = await Promise.all([
+                  import('./cluster-mckay-examples.mjs'),
+                  import('./scene3d-inset-ui.mjs'),
+                ]);
+                if (dead || first()?.id !== o.id) return;
+                const chart = exchangePanel(flip[1], flip[2]);
+                const match = model.objects.find((item) => item.id === chart.id);
+                const existing = match?.kind === 'inset' ? match : null;
+                if (match && !existing) chart.id = objectDefaults('inset').id;
+                openInsetEditor(
+                  existing ?? chart,
+                  (next) => {
+                    if (dead || !ready()) return false;
+                    const objects = existing
+                      ? model.objects.map((item) => (item.id === next.id ? next : item))
+                      : [...model.objects, next];
+                    if (!setModel({ ...model, objects })) return false;
+                    select([next.id]);
+                    if (!existing) viewAction('fit');
+                    return true;
+                  },
+                  model.objects,
+                  { title: chart.name, action: existing ? 'Apply to scene' : 'Add to scene' },
+                );
+              } catch (err) {
+                report(err.message);
+              }
+            },
+            { class: 's3-add' },
+          ),
+        );
+      }
       panel.append(
         objectInspector(o, model.objects, updateObject, {
           activeVertex,
@@ -1426,7 +1485,10 @@ export function mountSceneWorkspace(
     if (dead) return false;
     try {
       snapTargets = null;
-      geom = sceneGeometry(model, { interactive: !!drag || twist !== null });
+      geom = sceneGeometry(model, {
+        interactive: !!drag || twist !== null,
+        orbiting: drag?.kind === 'orbit' || twist !== null,
+      });
       fitIfEmpty();
       navigation.update(model);
       drawGrid();

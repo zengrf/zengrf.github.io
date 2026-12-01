@@ -37,9 +37,14 @@ function check(label, on, fn) {
   return el('label', { class: 's3-check' }, n, label);
 }
 // All edits in this dialog form one undo step in the parent TeX document.
-export function openInsetEditor(source, onApply, objects = []) {
+export function openInsetEditor(
+  source,
+  onApply,
+  objects = [],
+  { title = 'Edit 2D inset', action = 'Apply to scene' } = {},
+) {
   const curves = new Map(objects.filter((o) => o.kind === 'curve').map((o) => [o.id, o]));
-  let draft = structuredClone(source),
+  let draft = { ...structuredClone(source), ...normalizeInset(source) },
     selected = draft.items.length ? 0 : -1,
     vertex = 0,
     tool = '',
@@ -72,9 +77,9 @@ export function openInsetEditor(source, onApply, objects = []) {
       el('aside', { class: 'inset-sidebar' }, rows, props),
     ),
   );
-  const box = modal('Edit 2D inset', container, {
+  const box = modal(title, container, {
     wide: true,
-    action: 'Apply to scene',
+    action,
     accept: () => {
       if (!completeDraft()) return false;
       return onApply({ ...draft, ...normalizeInset(draft) });

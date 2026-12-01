@@ -338,5 +338,12 @@ dialog.examples-gallery[open] {
 .start-collections button:focus-visible { outline: 2px solid var(--accent); }
 @media (max-width: 500px) {
   .start-examples img { height: clamp(76px, 21vw, 108px); }
-  .start-collections button { padding: 6px 10px; }
+  .start-collections button { padding: 7px 4px; font-size: 12px; white-space: nowrap; }
+  .empty-state .start-collections { max-width: 100%; flex-wrap: wrap; }
+}
+
+@media (max-width: 380px) {
+  .empty-state .start-collections { display: inline-grid; grid-template-columns: repeat(6, 1fr); }
+  .start-collections button { grid-column: span 2; }
+  .start-collections button:nth-child(-n+2) { grid-column: span 3; }
 }

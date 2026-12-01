@@ -1611,6 +1611,7 @@ const documentActions = new Set([
   'scene3d',
   'insert-surface',
   'advanced-examples',
+  'algebraic-geometry-examples',
   'featured-examples',
   'insert-example',
   'plot',
@@ -1894,6 +1895,9 @@ async function action(command, options = {}) {
         break;
       case 'featured-examples':
         await examples('Featured');
+        break;
+      case 'algebraic-geometry-examples':
+        await examples('Algebraic geometry');
         break;
       case 'advanced-examples':
         examples('Advanced');
@@ -2442,6 +2446,7 @@ async function openToolRoute() {
     '#examples': 'examples',
     '#featured-examples': 'featured-examples',
     '#advanced-examples': 'advanced-examples',
+    '#algebraic-geometry-examples': 'algebraic-geometry-examples',
     '#shorthands': 'shorthands',
     '#insert-diagram': 'insert-diagram',
   }[location.hash];

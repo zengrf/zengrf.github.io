@@ -422,13 +422,38 @@ export function curveProjection(curves, item, interactive = false) {
   );
   return { ink: o.color, runs };
 }
+// Orbiting a chart changes its projection, while coordinates and domain gaps
+// at each parameter pair remain exact. Reuse common sampling lattice points
+// between frames; bounded maps also admit angle-dependent silhouette samples.
+const chartSamplers = new Map();
+function chartSampler(o) {
+  const chartKey = JSON.stringify([o.x, o.y, o.z, o.umin, o.umax, o.vmin, o.vmax]);
+  let sample = chartSamplers.get(chartKey);
+  if (sample) {
+    chartSamplers.delete(chartKey);
+  } else {
+    const evaluate = evaluator(o),
+      samples = new Map();
+    sample = (u, v) => {
+      const uvKey = u + ',' + v;
+      const cached = samples.get(uvKey);
+      if (cached !== undefined) return cached;
+      const point = evaluate({ u: o.umin + (o.umax - o.umin) * u, v: o.vmin + (o.vmax - o.vmin) * v });
+      if (samples.size >= 6144) samples.delete(samples.keys().next().value);
+      samples.set(uvKey, point);
+      return point;
+    };
+    if (chartSamplers.size >= 16) chartSamplers.delete(chartSamplers.keys().next().value);
+  }
+  chartSamplers.set(chartKey, sample);
+  return sample;
+}
 function parametricDefinition(o, camera) {
-  const evaluate = evaluator(o);
   return {
     p: { id: 'parametric', grid: o.grid, axes: false, ...camera },
     patches: 1,
     samples: o.samples,
-    point: (u, v) => evaluate({ u: o.umin + (o.umax - o.umin) * u, v: o.vmin + (o.vmax - o.vmin) * v }),
+    point: chartSampler(o),
   };
 }
 function circleVertices(o, interactive) {
@@ -444,7 +469,7 @@ function circleVertices(o, interactive) {
   });
 }
 
-export function sceneGeometry(input, { interactive = false } = {}) {
+export function sceneGeometry(input, { interactive = false, orbiting = false } = {}) {
   const s = normalized(input),
     objects = resolveConstructions(s.objects),
     camera = sceneCamera(s);
@@ -569,7 +594,7 @@ export function sceneGeometry(input, { interactive = false } = {}) {
       const def =
         o.kind === 'surface' ? surfaceDefinition({ ...o.surface, ...view }) : parametricDefinition(o, view);
       const visitWorldMesh = depth ? (mesh) => depth.grid(o.id, mesh, depthPoint) : null;
-      const mesh = surfaceDefinitionScene(def, { interactive, visitWorldMesh });
+      const mesh = surfaceDefinitionScene(def, { interactive, orbiting, visitWorldMesh });
       for (const line of mesh.paths) {
         const tone = line.back ? 0.57 : line.kind === 'outline' ? -0.26 : line.kind === 'v' ? 0.18 : 0;
         const ink =
@@ -582,7 +607,7 @@ export function sceneGeometry(input, { interactive = false } = {}) {
         });
       }
       if (o.fill) {
-        const density = Math.min(interactive ? 12 : 24, def.p.grid * 2);
+        const density = orbiting ? Math.min(6, def.p.grid) : Math.min(interactive ? 12 : 24, def.p.grid * 2);
         for (let k = 0; k < def.patches; k++) {
           const rows = Array.from({ length: density + 1 }, (_, j) =>
             Array.from({ length: density + 1 }, (_, i) => def.point(i / density, j / density, k)),

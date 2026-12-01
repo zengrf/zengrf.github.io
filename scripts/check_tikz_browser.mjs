@@ -202,7 +202,13 @@ try {
     "document.documentElement?.dataset.ready==='true' && !document.querySelector('#empty-state').hidden",
   );
   const starterTitles = await evaluate("Array.from(document.querySelectorAll('.start-examples a'), a => a.textContent)");
-  assert.deepEqual(starterTitles, ['Hopf fibers', 'Stereographic circles', 'Logarithm helicoid']);
+  const clebschTitle = 'The 27 lines on the Clebsch cubic';
+  const tropicalTitle = 'Tropical quartic and its Newton subdivision';
+  const mckayTitle = 'Hurwitz units and the McKay correspondence';
+  const kummerTitle = 'Kummer quartic and its tropes';
+  const ellipticTitle = 'Elliptic quartic and its discriminant';
+  const clusterTitle = 'Grassmannian cluster mutations';
+  assert.deepEqual(starterTitles, [clebschTitle, tropicalTitle, mckayTitle]);
   const startPan = await evaluate(`(async () => {
     await new Promise(requestAnimationFrame);
     const sheet = document.querySelector('#canvas > rect:nth-of-type(2)');
@@ -898,7 +904,9 @@ try {
   // Open an advanced diagram by subject, then place a native surface beside it.
   const setControl = (label, value, event) =>
     evaluate(`(() => {
-      const control = document.querySelector(${JSON.stringify('[aria-label="' + label + '"]')});
+      const selector = ${JSON.stringify('[aria-label="' + label + '"]')};
+      const control = document.querySelector('dialog[open] ' + selector) || document.querySelector(selector);
+      if (!control) throw new Error('Missing control ' + selector);
       control.value = ${JSON.stringify(value)};
       control.dispatchEvent(new Event(${JSON.stringify(event)}, {bubbles:true}));
     })()`);
@@ -911,7 +919,10 @@ try {
   await checkPage('example collection controls', "!!document.querySelector('dialog.examples-gallery[open] [aria-label=\"Search examples\"]')");
   await setControl('Example collection', 'Featured', 'change');
   assert.deepEqual((await visibleExamples()).slice(0, 3), starterTitles);
-  assert.equal((await visibleExamples()).length, 11);
+  assert.deepEqual(await visibleExamples(), [
+    ...starterTitles, kummerTitle, ellipticTitle, clusterTitle,
+    'E8 Coxeter plane', 'Hopf fibers', 'Integral Apollonian packing',
+  ]);
   await setControl('Example collection', 'All examples', 'change');
   await setControl('Search examples', 'exact rows', 'input');
   await setControl('Example collection', 'Starter', 'change');
@@ -1081,10 +1092,14 @@ try {
 
   await click('new');
   await checkPage('new figure starter collections', "!document.querySelector('#empty-state').hidden");
-  const hybridTitles = ['Stereographic circles', 'Logarithm helicoid', 'Saddle and level curves'];
+  const hybridTitles = [
+    tropicalTitle, mckayTitle, kummerTitle, ellipticTitle, clusterTitle,
+    'Stereographic circles', 'Logarithm helicoid', 'Saddle and level curves',
+  ];
   for (const [collection, titles] of [
-    ['3D', ['Hopf fibers', 'Two rulings of a hyperboloid', 'Trefoil on a torus']],
-    ['3D + 2D', hybridTitles],
+    ['Algebraic geometry', [clebschTitle, kummerTitle, ellipticTitle]],
+    ['3D', [clebschTitle, 'Hopf fibers', 'Two rulings of a hyperboloid']],
+    ['3D + 2D', [tropicalTitle, mckayTitle, clusterTitle]],
     ['2D', ['E8 Coxeter plane', 'Integral Apollonian packing', 'Cayley conformal grid']],
     ['Featured', starterTitles],
   ]) {
@@ -1121,15 +1136,15 @@ try {
     return {x:click.x, y:click.y};
   })()`);
   await press(plotClick);
-  await checkPage('placed editable inset point', "!!document.querySelector('.inset-dialog [aria-label=\"TeX label\"]')");
-  const placedXY = await evaluate("['x','y'].map(k => document.querySelector('.inset-dialog [aria-label=\"'+k+'\"]').valueAsNumber)");
+  await checkPage('placed editable inset point', "!!document.querySelector('.inset-dialog[open] [aria-label=\"TeX label\"]')");
+  const placedXY = await evaluate("['x','y'].map(k => document.querySelector('.inset-dialog[open] [aria-label=\"'+k+'\"]').valueAsNumber)");
   assert.ok(Math.abs(placedXY[0] - (.75 * originalInset.xmin + .25 * originalInset.xmax)) < .04);
   assert.ok(Math.abs(placedXY[1] - (.25 * originalInset.ymin + .75 * originalInset.ymax)) < .04);
   await setControl('x', '-0.82', 'change');
   await setControl('y', '1.24', 'change');
   await setControl('TeX label', 'Q_{7}', 'change');
   assert.equal(await currentSource(), originalHybrid);
-  await buttonByText('.inset-dialog footer button', 'Apply to scene');
+  await buttonByText('.inset-dialog[open] footer button', 'Apply to scene');
   await checkPage('applied inset draft', "!document.querySelector('.inset-dialog[open]')");
   const updatedHybrid = await currentSource(), updatedInset = readInset(updatedHybrid);
   assert.equal(updatedInset.items.length, originalInset.items.length + 1);
@@ -1142,7 +1157,7 @@ try {
   await openContourEditor();
   await setControl('Inset element', String(updatedInset.items.length - 1), 'change');
   await setControl('TeX label', 'R_{8}', 'change');
-  await buttonByText('.inset-dialog footer button', 'Cancel');
+  await buttonByText('.inset-dialog[open] footer button', 'Cancel');
   assert.equal(await currentSource(), updatedHybrid);
   await click('undo');
   assert.equal(await currentSource(), originalHybrid);
@@ -1153,6 +1168,58 @@ try {
     "!document.querySelector('.s3-board') && document.querySelector('.compiled-board')?.dataset.stale==='false' && document.querySelector('.compiled-figure img')?.naturalWidth>0");
   assert.deepEqual(await evaluate('pageErrors'), []);
   console.log('PASS starter collection filters, hybrid gallery, linked projection, visual inset point placement, editable TeX, atomic undo/redo and freshly typeset proof');
+
+  await evaluate("location.hash='algebraic-geometry-examples'");
+  await checkPage(
+    'algebraic geometry gallery deep link',
+    "document.querySelector('.examples-gallery[open] [aria-label=\"Example collection\"]')?.value==='Algebraic geometry'",
+  );
+  const algebraicExamples = await visibleExamples();
+  for (const title of [clebschTitle, tropicalTitle, kummerTitle, ellipticTitle, clusterTitle, 'Elliptic curve family'])
+    assert.ok(algebraicExamples.includes(title), title);
+  assert.ok(!algebraicExamples.includes(mckayTitle));
+  await setControl('Search examples', 'Plucker hexagon', 'input');
+  assert.deepEqual(await visibleExamples(), [clusterTitle]);
+  await buttonByText('.example-grid button:not([hidden])', clusterTitle);
+  await checkPage(
+    'editable Grassmannian exchange graph',
+    "document.querySelector('#document-title').value==='Grassmannian cluster mutations' && !!document.querySelector('.s3-board [data-object]')",
+  );
+  const originalCluster = await currentSource();
+  const clusterObjects = source => sceneRanges(source)[0].model.objects;
+  const flipId = 'flip-26-36-46_26-35-36', exchangeId = 'exchange-26-35-36_26-36-46';
+  const expectedRelation = 'p_{35}p_{46}=p_{34}p_{56}+p_{36}p_{45}';
+  const initialCharts = clusterObjects(originalCluster).filter(o => o.kind === 'inset');
+  assert.equal(initialCharts.length, 1);
+  assert.ok(!initialCharts.some(o => o.id === exchangeId));
+  async function openClusterFlip() {
+    await setControl('Edit scene object', flipId, 'change');
+    await buttonByText('.s3-panel button', 'Explore cluster flip…');
+    await checkPage('hexagon for the selected edge', "!!document.querySelector('.inset-dialog[open] .inset-sketch [data-item]')");
+    assert.equal(await evaluate("document.querySelector('.inset-dialog[open] h2').textContent"), 'Hexagon · 46 ↔ 35');
+  }
+  await openClusterFlip();
+  const relationIndex = await evaluate(`Array.from(document.querySelector('.inset-dialog[open] [aria-label="Inset element"]').options)
+    .find(o => o.textContent === 'Plücker exchange relation')?.value`);
+  assert.ok(relationIndex);
+  await setControl('Inset element', relationIndex, 'change');
+  assert.equal(await evaluate("document.querySelector('.inset-dialog[open] [aria-label=\"TeX label\"]').value"), expectedRelation);
+  await buttonByText('.inset-dialog[open] footer button', 'Cancel');
+  assert.equal(await currentSource(), originalCluster);
+  await openClusterFlip();
+  await buttonByText('.inset-dialog[open] footer button', 'Add to scene');
+  await checkPage('cluster flip added', "!document.querySelector('.inset-dialog[open]')");
+  const withExchange = await currentSource();
+  const charts = clusterObjects(withExchange).filter(o => o.kind === 'inset');
+  assert.equal(charts.length, 2);
+  const chart = charts.find(o => o.id === exchangeId);
+  assert.deepEqual(charts.find(o => o.id === initialCharts[0].id), initialCharts[0]);
+  assert.equal(chart.items.find(item => item.name === 'Plücker exchange relation').text, expectedRelation);
+  assert.ok(withExchange.split('\n').some(line => line.startsWith('\\node[') && line.includes('{$' + expectedRelation + '$}')));
+  await click('undo');
+  assert.equal(await currentSource(), originalCluster);
+  assert.deepEqual(await evaluate('pageErrors'), []);
+  console.log('PASS algebraic geometry deep link, mathematical keyword search, selected cluster edge, actual Plücker relation, cancel and undoable native TikZ insertion');
 } catch (error) {
   if (evaluate) {
     const state = await evaluate(

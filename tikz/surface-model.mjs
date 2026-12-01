@@ -49,9 +49,8 @@ const style = {
 
 // Use a second, denser triangular mesh only for visibility. The spatial bins
 // index projected triangles; depth is interpolated at the actual query point.
-function occlusion(meshes, box, tolerance) {
-  const bins = 32,
-    store = Array.from({ length: bins * bins }, () => []);
+function occlusion(meshes, box, tolerance, bins) {
+  const store = Array.from({ length: bins * bins }, () => []);
   const bx = (x) =>
     Math.max(0, Math.min(bins - 1, Math.floor(((x - box.left) * bins) / (box.right - box.left || 1))));
   const by = (y) =>
@@ -193,7 +192,10 @@ function silhouetteCurves(mesh) {
 export function surfaceScene(config, options) {
   return surfaceDefinitionScene(surfaceDefinition(config), options);
 }
-export function surfaceDefinitionScene(m, { thumbnail = false, interactive = false, visitWorldMesh } = {}) {
+export function surfaceDefinitionScene(
+  m,
+  { thumbnail = false, interactive = false, orbiting = false, visitWorldMesh } = {},
+) {
   const { p, point } = m,
     { project, basis } = camera(p);
   const meshBounds = limits(),
@@ -202,8 +204,11 @@ export function surfaceDefinitionScene(m, { thumbnail = false, interactive = fal
     worldHigh = [-Infinity, -Infinity, -Infinity],
     meshes = [];
   const fast = thumbnail || interactive;
-  const n = fast ? 20 : 40,
-    vertical = fast ? 14 : 28;
+  // During an orbit the displayed camera changes on every frame. Keep the
+  // source equations and domain checks at every vertex, with a coarser depth
+  // mesh until the editor draws its full-resolution frame on pointer release.
+  const n = orbiting ? 10 : fast ? 20 : 40,
+    vertical = orbiting ? 7 : fast ? 14 : 28;
   let near = -Infinity,
     far = Infinity;
   for (let part = 0; part < m.patches; part++) {
@@ -235,7 +240,7 @@ export function surfaceDefinitionScene(m, { thumbnail = false, interactive = fal
     near - far,
     1e-4,
   );
-  const hidden = occlusion(meshes, meshBounds, span * (fast ? 0.012 : 0.004));
+  const hidden = occlusion(meshes, meshBounds, span * (fast ? 0.012 : 0.004), orbiting ? 12 : 32);
   const paths = [],
     axes = [],
     epsilon = span * (thumbnail ? 0.004 : interactive ? 0.002 : 0.00095);
@@ -297,15 +302,16 @@ export function surfaceDefinitionScene(m, { thumbnail = false, interactive = fal
     }
     flush();
   }
-  const density = thumbnail ? 4 : p.grid;
+  const density = thumbnail ? 4 : orbiting ? Math.min(6, p.grid) : p.grid;
   for (let part = 0; part < m.patches; part++) {
     for (const fixedU of [true, false]) {
       const periodicFixed = fixedU ? m.wrapU : m.wrapV,
         periodicVary = fixedU ? m.wrapV : m.wrapU;
       const count = density * (periodicFixed ? 2 : 1);
-      const steps = m.samples
-        ? (fast ? Math.min(32, m.samples) : m.samples)
-        : fast ? (periodicVary ? 36 : 24) : periodicVary ? 72 : 48;
+      const authoredSteps = m.samples ?? (periodicVary ? 72 : 48);
+      const steps = orbiting ? Math.min(16, authoredSteps) : fast
+        ? Math.min(m.samples ? 32 : (periodicVary ? 36 : 24), authoredSteps)
+        : authoredSteps;
       for (let k = 0; k <= count - (periodicFixed ? 1 : 0); k++) {
         const border = !periodicFixed && (k === 0 || k === count);
         const uv = Array.from({ length: steps + 1 }, (_, j) =>

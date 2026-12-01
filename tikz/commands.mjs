@@ -10,6 +10,7 @@ export const commands = [
   ['shorthands', 'Math shorthands', 'notation reference slash shortcut alphabets operators symbols'],
   ['examples', 'Open examples'],
   ['insert-example', 'Insert an example', 'template gallery preset figure'],
+  ['algebraic-geometry-examples', 'Algebraic geometry examples', 'Clebsch Kummer quartic tropical Plücker pencil cluster'],
   ['advanced-examples', 'Advanced examples', 'mathematics gallery subject diagram templates'],
   [
     'insert-surface',

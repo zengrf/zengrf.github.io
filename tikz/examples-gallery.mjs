@@ -3,6 +3,10 @@ import { geometryExample, nodalCubicExample, plotExample, squareExample } from '
 import { diagramExamples } from './diagram-examples.mjs';
 import { exampleArtwork, exampleKey, featuredTitles } from './featured-examples.mjs';
 export { exampleKey, examplePreviewName } from './featured-examples.mjs';
+import { clebschExample } from './clebsch-example.mjs';
+import { kummerExample } from './kummer-example.mjs';
+import { dualityExamples } from './duality-examples.mjs';
+import { clusterMcKayExamples } from './cluster-mckay-examples.mjs';
 import { spatialExamples } from './spatial-examples.mjs';
 import { sceneExamples } from './scene3d-examples.mjs';
 import { advancedExamples } from './advanced-examples.mjs';
@@ -35,6 +39,11 @@ export const studioExamples = [
     subject,
     keywords,
   ]),
+  ...[clebschExample, kummerExample, ...dualityExamples].map((sample) => [
+    ...sample,
+    ['Advanced', 'Algebraic geometry'],
+  ]),
+  ...clusterMcKayExamples,
   ...spatialExamples,
   ...sceneExamples,
   ...surfaces.map(([title, id]) => [
@@ -60,9 +69,16 @@ export function openExamples(samples, onOpen, { collection = 'All examples', ins
   const filter = el(
     'select',
     { 'aria-label': 'Example collection' },
-    ...['All examples', 'Featured', '3D scenes', '3D + 2D', 'Advanced', 'Surface plots', 'Starter'].map((v) =>
-      el('option', { value: v }, v),
-    ),
+    ...[
+      'All examples',
+      'Featured',
+      'Algebraic geometry',
+      'Advanced',
+      '3D scenes',
+      '3D + 2D',
+      'Surface plots',
+      'Starter',
+    ].map((v) => el('option', { value: v }, v)),
   );
   filter.value = collection;
   const empty = el('p', { hidden: true, role: 'status' }, 'No matching examples.');
@@ -109,7 +125,7 @@ export function openExamples(samples, onOpen, { collection = 'All examples', ins
   const firstHeading = el('h3', {}, 'Featured');
   const otherHeading = el('h3', {}, 'More examples');
   const cards = [...featured, ...others].map((sample) => {
-    const [title, , group, subject, keywords] = sample;
+    const [title, , group, subject, keywords, tags = []] = sample;
     const isFeatured = featuredTitles.includes(title);
     if (sample === featured[0]) gallery.append(firstHeading);
     if (sample === others[0]) gallery.append(otherHeading);
@@ -117,20 +133,25 @@ export function openExamples(samples, onOpen, { collection = 'All examples', ins
       title: subject,
       class: isFeatured ? 'featured-example' : '',
     });
-    card.append(...exampleArtwork(title));
+    card.append(...exampleArtwork(title, true));
     gallery.append(card);
-    return { card, group, isFeatured, key: exampleKey([title, group, subject, keywords || ''].join(' ')) };
+    return {
+      card,
+      isFeatured,
+      collections: new Set([group, subject, ...tags]),
+      key: exampleKey([title, group, subject, keywords || '', ...tags].join(' ')),
+    };
   });
   function update() {
     const terms = exampleKey(search.value).split('-').filter(Boolean);
     let count = 0;
     const grouped = !terms.length && filter.value === 'All examples' && featured.length && others.length;
     firstHeading.hidden = otherHeading.hidden = !grouped;
-    for (const { card, group, isFeatured, key } of cards) {
+    for (const { card, collections, isFeatured, key } of cards) {
       card.hidden =
         (filter.value === 'Featured'
           ? !isFeatured
-          : filter.value !== 'All examples' && group !== filter.value) ||
+          : filter.value !== 'All examples' && !collections.has(filter.value)) ||
         !terms.every((term) => key.includes(term));
       if (!card.hidden) count++;
     }
