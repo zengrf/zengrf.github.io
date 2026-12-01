@@ -24,6 +24,19 @@ Choose **Plot → Add → Curve equation**. Enter `y=sin(x)`, `x=y^2`, `(cos(t),
 
 Explicit and parametric expressions export as PGFPlots commands. Implicit curves and shaded contours export as sampled coordinates with their editable definitions in TeX comments. The plotter traces implicit branches and locates features numerically within the displayed range. A sufficiently small component or closely spaced pair of roots may require tighter limits. **Done** compiles the authored figure for print.
 
+## Math shorthands
+
+Type `/` in a math label to see completions. Use the arrow keys to select one and Tab to insert it, or finish typing the shortcut. The [searchable reference](https://zengrf.github.io/tikz/#shorthands) also opens from **File → Math shorthands**. It shows each spelling, its typeset result, and the TeX you can paste into a paper.
+
+| Type | Exported TeX |
+| --- | --- |
+| `/bX`, `cX`, `sX`, `sfX` | `\mathbb{X}`, `\mathcal{X}`, `\mathscr{X}`, `\mathsf{X}` |
+| `/Hom(cX,sfY)` | `\operatorname{Hom}(\mathcal{X},\mathsf{Y})` |
+| `/Spec(/bZ)` | `\operatorname{Spec}(\mathbb{Z})` |
+| `/argmin_{x} f(x)` | `\operatorname*{arg\,min}_{x} f(x)` |
+
+In math, a font shortcut ending in a capital can omit the slash. To write two ordinary variables, separate them with a space as in `c X`. Lowercase letters in supported alphabets use an explicit slash, as in `/frg` for `\mathfrak{g}`. Diagram labels accept math directly. In a paper, use shortcuts inside math delimiters or mathematical environments. Copy TikZ, diagram links and project exports use the expanded commands. Standalone TeX supplies the AMS packages it needs and uses `\usepackage[mathscr]{euscript}` as the default script font.
+
 ## Opening existing work
 
 Use **File → Paste TeX**, open a source file, or open a ZIP with its main document and inputs. A snippet can start with a drawing command, a PGFPlots series, a matrix, or a math environment. A standalone commutative diagram opens on the diagram canvas. A mixed document opens in the compiled view, where **Edit shapes**, **Edit plot**, and **Edit diagram** open its editable parts. The picture selector can focus on a particular picture or on the local coordinates of a transformed scope.

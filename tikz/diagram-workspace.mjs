@@ -17,6 +17,8 @@ import {
   stampCorner,
   reverseArrow,
 } from './diagram-edit.mjs';
+import { expandMathShorthands } from './math-shorthand.mjs';
+import { attachShorthandInput, openShorthandReference } from './shorthand-ui.mjs';
 import { svg, toolButton, properties, keyboardGuide, layoutDialog } from './diagram-controls.mjs';
 import { readDiagram, writeDiagram } from './diagram-model.mjs';
 import { cornerSymbol } from './diagram-corners.mjs';
@@ -324,6 +326,10 @@ export function mountDiagramWorkspace(host, options) {
     });
     if (options.onAddDiagram) add('Add diagram to document', options.onAddDiagram);
     if (options.onShare) add('Copy diagram link', options.onShare);
+    add('Math shorthands', () => {
+      dialog = openShorthandReference();
+      watchDialog();
+    });
     add('Keyboard shortcuts', () => {
       dialog = keyboardGuide();
       watchDialog();
@@ -564,6 +570,7 @@ export function mountDiagramWorkspace(host, options) {
       'aria-label': object.from != null ? 'Arrow LaTeX label' : 'Object LaTeX label',
       autocomplete: 'off',
     });
+    attachShorthandInput(input);
     const form = el(
       'form',
       { class: 'dw-label-editor' },
@@ -580,10 +587,10 @@ export function mountDiagramWorkspace(host, options) {
       original: current,
       isNew: !!base || !active(object.id),
     };
-    item.label = input.value;
+    item.label = expandMathShorthands(input.value);
     live = draft;
     input.oninput = () => {
-      item.label = input.value;
+      item.label = expandMathShorthands(input.value);
       live = { ...draft };
       queue();
     };
@@ -632,7 +639,7 @@ export function mountDiagramWorkspace(host, options) {
     live = null;
     const object = member(old.draft, old.id);
     const item = old.index > 0 ? object.extraLabels[old.index - 1] : object;
-    if (save) item.label = old.input.value;
+    if (save) item.label = expandMathShorthands(old.input.value);
     if (save && (old.isNew || item.label !== old.original)) {
       try {
         if (old.index > 0 && !item.label) object.extraLabels.splice(old.index - 1, 1);

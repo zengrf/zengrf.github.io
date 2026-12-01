@@ -1,6 +1,7 @@
 import { zipSync, unzipSync, strFromU8, strToU8 } from './lib/fflate.mjs';
 import { normalizeGrid } from './grid.mjs';
-import { maskTex } from './tex-import.mjs';
+import { expandTeXAssets } from './shorthand-files.mjs';
+import { maskTex, portableTeX } from './tex-import.mjs';
 
 export const EMPTY = '\\begin{tikzpicture}\n\n\\end{tikzpicture}\n';
 export const uid = () =>
@@ -83,7 +84,8 @@ const safePath = (name) =>
 export { safePath };
 export function projectZip(doc, standalone) {
   const files = Object.create(null);
-  for (const [name, bytes] of Object.entries(doc.assets || {})) {
+  const assets = expandTeXAssets(doc.assets || {}, doc.source);
+  for (const [name, bytes] of Object.entries(assets)) {
     if (!safePath(name) || name === 'project.json') throw new Error('Invalid project asset path');
     files[name] = new Uint8Array(bytes);
   }
@@ -97,9 +99,9 @@ export function projectZip(doc, standalone) {
     return name;
   }
   const entry = available('figure');
-  files[entry] = strToU8(doc.source);
+  files[entry] = strToU8(portableTeX(doc.source, assets));
   const standaloneEntry = available('main');
-  files[standaloneEntry] = strToU8(standalone(doc.source, doc.assets));
+  files[standaloneEntry] = strToU8(standalone(doc.source, assets));
   files['project.json'] = strToU8(
     JSON.stringify({
       format: 'tikz-studio',

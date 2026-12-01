@@ -1,3 +1,6 @@
+import { expandLabelShorthands } from './math-shorthand.mjs';
+import { attachShorthandInput } from './shorthand-ui.mjs';
+import { onLabelsReady } from './math-labels.mjs';
 import { el, button, modal, field } from './dom.mjs';
 import { newAxis, effectiveConfig, resolvePlotAnchor, regionGeometry } from './plot-model.mjs';
 import { frameAt, curvePoint, curveFeatures, curveIntersections } from './plot-math.mjs';
@@ -1075,7 +1078,7 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     }
     if (a.regions.some((r) => r.id === selected)) return editRegion(a, item, null, saveRegion);
     if (['point', 'label'].includes(item.kind)) return editAnchor(a, item, (m) => saveItem('marks', m));
-    const text = el('input', { value: item.text || '' }),
+    const text = attachShorthandInput(el('input', { value: item.text || '' }), 'label'),
       dx = el('input', { value: item.dxPt ?? 4 }),
       dy = el('input', { value: item.dyPt ?? 4 });
     modal(
@@ -1089,7 +1092,12 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
       ),
       {
         accept: () => {
-          saveItem('marks', { ...item, text: text.value, dxPt: number(dx.value), dyPt: number(dy.value) });
+          saveItem('marks', {
+            ...item,
+            text: expandLabelShorthands(text.value),
+            dxPt: number(dx.value),
+            dyPt: number(dy.value),
+          });
         },
       },
     );
@@ -1288,6 +1296,7 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
       ['Panel or inset', panelsDialog],
     ]);
   }
+  const stopLabels = onLabelsReady(queueDraw);
   const observer = new ResizeObserver(queueDraw);
   observer.observe(viewport);
   controls();
@@ -1311,6 +1320,7 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
       resetWorker();
       cancelAnimationFrame(frame);
       clearTimeout(featureTimer);
+      stopLabels();
       observer.disconnect();
       root.remove();
     },

@@ -144,7 +144,7 @@ function tickValues(min, max, log, length, raw, labels) {
 function textAt(layer, x, y, text, attrs = {}) {
   if (!text) return;
   const g = svg('g', { transform: 'translate(' + x + ' ' + y + ')' }, layer);
-  if (/^\$.*\$$/.test(text) && renderLabel(g, text, {})) return g;
+  if (renderLabel(g, text, { anchor: attrs['text-anchor'] })) return g;
   const t = svg('text', { 'text-anchor': 'middle', 'dominant-baseline': 'middle', ...attrs }, g);
   t.textContent = String(text)
     .replace(/^\$|\$$/g, '')

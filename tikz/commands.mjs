@@ -2,6 +2,7 @@ export const commands = [
   ['new', 'New figure'],
   ['open', 'Open TeX or project ZIP'],
   ['paste-tex', 'Paste TeX', 'import latex math figure diagram clipboard'],
+  ['shorthands', 'Math shorthands', 'notation reference slash shortcut alphabets operators symbols'],
   ['examples', 'Open examples'],
   ['file', 'Files and local drafts'],
   ['save-project', 'Download project ZIP'],

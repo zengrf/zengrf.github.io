@@ -1,3 +1,5 @@
+import { expandMathShorthands } from './math-shorthand.mjs';
+import { attachShorthandInput } from './shorthand-ui.mjs';
 import { drawDiagram } from './diagram-display.mjs';
 import { el, button, field, modal } from './dom.mjs';
 const ns = 'http://www.w3.org/2000/svg';
@@ -106,7 +108,8 @@ export function properties(item, kind, { preview, apply, reset, labelIndex = 0, 
     'aria-label': 'LaTeX label',
     autocomplete: 'off',
   });
-  input.oninput = () => change('label', input.value, label);
+  attachShorthandInput(input);
+  input.oninput = () => change('label', expandMathShorthands(input.value), label);
   form.append(field('LaTeX label', input));
   if (kind === 'arrow') {
     const samples = el('div', { class: 'dw-patterns', role: 'group', 'aria-label': 'Arrow body' });
@@ -219,6 +222,7 @@ export function properties(item, kind, { preview, apply, reset, labelIndex = 0, 
   let applied = false;
   const dialog = modal(kind === 'arrow' ? 'Arrow properties' : 'Object properties', form, {
     accept: () => {
+      label.label = expandMathShorthands(input.value);
       apply(draft);
       applied = true;
     },

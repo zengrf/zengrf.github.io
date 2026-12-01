@@ -1,3 +1,6 @@
+import { expandLabelShorthands } from './math-shorthand.mjs';
+import { attachShorthandInput } from './shorthand-ui.mjs';
+import { split } from './plot-tex.mjs';
 import { el, field, button, modal } from './dom.mjs';
 import { compileExpression, fitData } from './plot-math.mjs';
 import { constructCurve } from './plot-constructions.mjs';
@@ -121,7 +124,7 @@ export function editCurve(axis, old, save) {
     ],
     old?.angleUnit || 'rad',
   );
-  const label = txt(old?.label || ''),
+  const label = attachShorthandInput(txt(old?.label || ''), 'label'),
     color = colorPick(old?.color);
   const domain = fields(field('Domain start', low), field('Domain end', high));
   const angleRow = field('Angle units', angle);
@@ -158,7 +161,7 @@ export function editCurve(axis, old, save) {
           ...def,
           angleUnit: angle.value,
           color: color.value,
-          label: label.value.trim(),
+          label: expandLabelShorthands(label.value.trim()),
         };
         if (!old || old.kind !== def.kind) {
           for (const key of ['expression', 'xExpression', 'yExpression']) if (!def[key]) delete c[key];
@@ -197,6 +200,8 @@ export function editAxis(model, axis, save) {
     'yCm',
   ])
     input[key] = txt(c[key] ?? { width: 8, height: 6, xCm: 0, yCm: 0 }[key] ?? '');
+  const labels = ['xlabel', 'ylabel', 'xticklabels', 'yticklabels'];
+  for (const key of labels) attachShorthandInput(input[key], 'label');
   const modes = [
     ['linear', 'Linear'],
     ['log', 'Logarithmic'],
@@ -294,8 +299,15 @@ export function editAxis(model, axis, save) {
             ref = model.axes.find((a) => a.id === ref)?.config[key];
           }
         }
-        for (const k of ['xlabel', 'ylabel', 'xtick', 'ytick', 'xticklabels', 'yticklabels'])
-          next[k] = input[k].value;
+        for (const k of ['xtick', 'ytick']) next[k] = input[k].value;
+        for (const k of labels) {
+          const raw = input[k].value;
+          next[k] = k.endsWith('ticklabels')
+            ? split(raw)
+                .map((tick) => expandLabelShorthands(tick))
+                .join(',')
+            : expandLabelShorthands(raw);
+        }
         Object.assign(next, {
           xmode: xm.value,
           ymode: ym.value,
@@ -336,7 +348,7 @@ export function editAnchor(axis, mark, save) {
     y = txt(a.y ?? '0'),
     value = txt(a.mode === 't' ? (a.t ?? a.value ?? 0) : (a.value ?? 0));
   const branch = el('input', { type: 'number', min: 1, step: 1, value: 1 + (a.branch || 0) });
-  const label = txt(mark?.text || ''),
+  const label = attachShorthandInput(txt(mark?.text || ''), 'label'),
     offsetX = txt(mark?.dxPt ?? 4),
     offsetY = txt(mark?.dyPt ?? 4);
   const coords = fields(field('x', x), field('y', y)),
@@ -391,7 +403,7 @@ export function editAnchor(axis, mark, save) {
           id: mark?.id || uid(),
           kind: mark?.kind || 'point',
           anchor,
-          text: label.value.trim(),
+          text: expandLabelShorthands(label.value.trim()),
           dxPt: number(offsetX.value, v),
           dyPt: number(offsetY.value, v),
         });

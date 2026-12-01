@@ -1,6 +1,10 @@
-// TeX stays in the document exactly as authored. These wrappers exist only for
-// compilation and standalone export. Line mappings point back to the editor.
+// Authoring shorthands expand to native TeX. Standalone wrappers and inferred
+// packages belong to exports and proofs. Line mappings point back to the editor.
 import { maskTex as maskStructure } from './plot-tex.mjs';
+import { expandTeXShorthands, shorthandIncludes } from './math-shorthand.mjs';
+import { mathPackagesFor } from './math-shorthand-catalog.mjs';
+
+import { expandTeXAssets } from './shorthand-files.mjs';
 
 export const maskTex = (text) =>
   text.replace(/\\[%\\]|%[^\r\n]*/g, (s) => (s[0] === '%' ? ' '.repeat(s.length) : s));
@@ -139,9 +143,10 @@ function projectInputs(text, assets) {
     decoder = new TextDecoder(),
     seen = new Set();
   function visit(body) {
-    for (const m of body.matchAll(/\\(?:input|include)\s*\{([^{}]+)\}/g)) {
-      const name = m[1].trim(),
-        file = [name, name + '.tex'].find((key) => Object.hasOwn(assets, key));
+    if (!/\\(?:input|include|subfile)\b/.test(body)) return;
+    for (const { name } of shorthandIncludes(body)) {
+      const path = name.replace(/^\.\//, '');
+      const file = [path, path + '.tex'].find((key) => Object.hasOwn(assets, key));
       if (!file || seen.has(file)) continue;
       seen.add(file);
       const child = maskTex(decoder.decode(assets[file]));
@@ -192,9 +197,68 @@ export function withPlotPackage(source) {
   if (at === undefined) throw new Error('Finish the main document before inserting axes.');
   return source.slice(0, at) + '\\usepackage{pgfplots}\n\\pgfplotsset{compat=1.17}\n' + source.slice(at);
 }
+function mathPackageLines(body, preamble, assets) {
+  const needed = mathPackagesFor(body);
+  if (!needed.length) return [];
+  const loaded = [preamble, ...projectInputs(preamble, assets).values()].join('\n');
+  const packages = new Set();
+  for (const m of loaded.matchAll(/\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{([^{}]+)\}/g))
+    for (const name of m[1].split(',')) packages.add(name.trim());
+  const has = (...names) => names.some((name) => packages.has(name));
+  const lines = [];
+  const amsClass = /\\documentclass\s*(?:\[[^\]]*\]\s*)?\{ams(?:art|book|proc)\}/.test(loaded);
+  if (needed.includes('amsmath') && !amsClass && !has('amsmath', 'mathtools', 'unicode-math'))
+    lines.push('\\usepackage{amsmath}');
+  if (needed.includes('amssymb') && !has('amssymb', 'unicode-math')) lines.push('\\usepackage{amssymb}');
+  if (
+    needed.includes('euscript') &&
+    !has('mathrsfs', 'rsfso', 'unicode-math', 'mathalpha', 'mathalfa') &&
+    !/\\(?:DeclareMathAlphabet|DeclareRobustCommand|newcommand|providecommand|def|let)\*?\s*\{?\s*\\mathscr\b/.test(
+      loaded,
+    )
+  ) {
+    if (!has('euscript')) lines.push('\\usepackage[mathscr]{euscript}');
+    else if (!/\\(?:usepackage|RequirePackage|PassOptionsToPackage)\s*[[{][^\]}]*\bmathscr\b/.test(loaded))
+      lines.push('\\providecommand{\\mathscr}{\\EuScript}');
+  }
+  return lines;
+}
+
+// A copied fragment belongs in the body of the recipient's paper. A complete
+// document can carry any missing standard math packages in its own preamble.
+function fullMathDocument(source, clean, assets) {
+  const begin = /\\begin\s*\{document\}/.exec(clean);
+  if (!begin) return { document: source, lineMap: null };
+  const body = clean.slice(begin.index);
+  const probe = [body, ...projectInputs(body, assets).values()].join('\n');
+  const additions = mathPackageLines(probe, clean.slice(0, begin.index), assets);
+  if (!additions.length) return { document: source, lineMap: null };
+  const before = source.slice(0, begin.index);
+  const oldLine = before.split('\n').length;
+  const padding = before && !before.endsWith('\n') ? '\n' : '';
+  const insertion = padding + additions.join('\n') + '\n';
+  const document = before + insertion + source.slice(begin.index);
+  const extra = insertion.split('\n').length - 1;
+  const lineMap = document.split('\n').map((_, i) => {
+    if (i < oldLine - 1) return i + 1;
+    if (i < oldLine - 1 + extra) return padding && i === oldLine - 1 ? oldLine : null;
+    return i + 1 - extra;
+  });
+  return { document, lineMap };
+}
+
+export function portableTeX(source, assets = {}) {
+  const expanded = expandTeXShorthands(source);
+  const clean = maskStructure(expanded);
+  return /\\documentclass\b/.test(clean)
+    ? fullMathDocument(expanded, clean, expandTeXAssets(assets, expanded)).document
+    : expanded;
+}
 export function prepareTeX(source, assets = {}) {
+  source = expandTeXShorthands(source);
+  assets = expandTeXAssets(assets, source);
   const clean = maskTex(source);
-  if (/\\documentclass\b/.test(clean)) return { document: source, lineMap: null };
+  if (/\\documentclass\b/.test(clean)) return fullMathDocument(source, maskStructure(source), assets);
   const inputs = projectInputs(clean, assets);
   const probe = inputs.size ? [clean, ...inputs.values()].join('\n') : clean;
   const p = preambleEnd(clean, inputs);
@@ -218,7 +282,7 @@ export function prepareTeX(source, assets = {}) {
   const mathEnv =
     /^\\begin\s*\{(?:[pbvBV]?matrix\*?|smallmatrix|cases|aligned(?:at)?|gathered|array|split)\}/.test(body);
   const bareMath =
-    /^\\(?:frac|dfrac|tfrac|sqrt|sum|prod|int|lim|left|mathbb|mathbf|mathcal|mathrm|overline|binom|underbrace|overbrace)\b/.test(
+    /^\\(?:frac|dfrac|tfrac|sqrt|sum|prod|int|lim|left|mathbb|mathbf|mathcal|mathscr|mathsf|mathfrak|mathrm|mathtt|mathit|operatorname|boldsymbol|overline|binom|underbrace|overbrace)\b/.test(
       body,
     );
   const article = /\\begin\s*\{(?:figure|table|document)\*?\}|\\(?:section|chapter)\b/.test(body);
@@ -234,6 +298,7 @@ export function prepareTeX(source, assets = {}) {
     for (const name of m[2].split(','))
       head.push('\\PassOptionsToPackage{' + m[1] + '}{' + name.trim() + '}');
   head.push('\\usepackage{tikz}', '\\usepackage{amsmath,amssymb}');
+  head.push(...mathPackageLines(probe, head.join('\n') + '\n' + clean.slice(0, p), assets));
   if (article) head.push('\\pagestyle{empty}');
   const autoPackages = [
     [/\\begin\s*\{tikzcd\}/, 'tikz-cd'],

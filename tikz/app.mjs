@@ -8,7 +8,17 @@ import {
   preambleEnd,
   maskTex,
   appendDiagram,
+  portableTeX,
 } from './tex-import.mjs';
+import {
+  expandTeXAssets,
+  isTeXInput,
+  fileContexts,
+  shorthandFileMode,
+  expandInFile,
+} from './shorthand-files.mjs';
+import { expandMathShorthands, expandTeXShorthands, expandTeXSelection } from './math-shorthand.mjs';
+import { attachShorthandInput, openShorthandReference } from './shorthand-ui.mjs';
 import { listDiagrams, readDiagram, writeDiagram } from './diagram-model.mjs';
 import { diagramExamples, emptyDiagram } from './diagram-examples.mjs';
 import { diagramLink, looksLikeDiagramLink, readDiagramLink } from './diagram-links.mjs';
@@ -116,6 +126,11 @@ function activeSource() {
   if (!data) return doc.source;
   if (!assetText.has(data)) assetText.set(data, new TextDecoder().decode(data));
   return assetText.get(data);
+}
+function activeShorthandMode() {
+  if (!doc.editFile) return 'tex';
+  if (!isTeXInput(doc.editFile)) return 'off';
+  return shorthandFileMode(fileContexts(doc.source, doc.assets).get(doc.editFile));
 }
 function setActiveSource(text) {
   if (doc.editFile && Object.hasOwn(doc.assets, doc.editFile)) {
@@ -288,7 +303,7 @@ async function openDiagram(index = 0) {
         try {
           const span = diagramRanges(activeSource())[index];
           if (!span) throw new Error('This diagram was removed.');
-          const body = activeSource().slice(span.start, span.end);
+          const body = expandTeXShorthands(activeSource().slice(span.start, span.end));
           const preamble = diagramMacros(diagramPreamble(), body);
           await clipboard(
             diagramLink((preamble ? preamble + '\n' : '') + body, location.href),
@@ -593,6 +608,10 @@ function sceneChange(objects, reason) {
   }
 }
 function changeSource(text, { record = true, typing = false, entry } = {}) {
+  if (!typing) {
+    const mode = activeShorthandMode();
+    if (mode !== 'off') text = expandInFile(text, mode);
+  }
   const previous = doc.objects;
   if (record && (!typing || !sourceTyping)) checkpoint();
   sourceTyping = typing;
@@ -689,6 +708,7 @@ function editLabel(id) {
     input,
     el('button', { type: 'submit', 'aria-label': 'Apply label' }, '✓'),
   );
+  attachShorthandInput(input, () => (mode.value === 'math' ? 'math' : 'off'));
   form.style.left =
     Math.max(6, Math.min(frame.clientWidth - 244, svg.clientWidth / 2 + (p.x - view.cx) * view.scale - 100)) +
     'px';
@@ -701,7 +721,7 @@ function editLabel(id) {
     if (finished) return;
     finished = true;
     form.remove();
-    const value = input.value.trim();
+    const value = mode.value === 'math' ? expandMathShorthands(input.value.trim()) : input.value.trim();
     const text = mode.value === 'math' && value && !/^\$[\s\S]*\$$/.test(value) ? '$' + value + '$' : value;
     if (apply && text !== original) {
       const next = structuredClone(doc.objects),
@@ -771,6 +791,8 @@ async function showDocument(next, save = true, boot = false) {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = undefined;
   doc = next;
+  doc.source = expandTeXShorthands(doc.source);
+  doc.assets = expandTeXAssets(doc.assets || {}, doc.source);
   doc.grid = normalizeGrid(doc.grid);
   canvas.setGrid(doc.grid);
   uiPressed('grid', doc.grid.enabled);
@@ -1112,6 +1134,7 @@ async function fileMenu() {
     );
 }
 async function clipboard(text, label = 'TikZ') {
+  if (label === 'TikZ') text = portableTeX(text, doc.assets);
   try {
     await navigator.clipboard.writeText(text);
     info(label + ' copied');
@@ -1251,7 +1274,7 @@ function assetDialog() {
       );
       if (owner !== doc) return;
       checkpoint();
-      Object.assign(doc.assets, Object.fromEntries(additions));
+      doc.assets = expandTeXAssets({ ...doc.assets, ...Object.fromEntries(additions) }, doc.source);
       if (visualSession) visualSession.source = null;
       requestSave();
       render();
@@ -1438,6 +1461,9 @@ async function action(command, options = {}) {
     switch (command) {
       case 'actions':
         actionsDialog();
+        break;
+      case 'shorthands':
+        openShorthandReference();
         break;
       case 'file':
         await fileMenu();
@@ -1639,6 +1665,32 @@ document.addEventListener('click', (event) => {
   } else action(btn.dataset.action);
 });
 sourceField.addEventListener('input', () => changeSource(sourceField.value, { typing: true }));
+attachShorthandInput(sourceField, activeShorthandMode);
+sourceField.addEventListener('blur', () => {
+  if (sourceField.value !== activeSource() || (doc.editFile && !isTeXInput(doc.editFile))) return;
+  const expanded = expandInFile(sourceField.value, activeShorthandMode());
+  if (expanded !== sourceField.value) changeSource(expanded, { record: false });
+});
+function copySourceText(event) {
+  if (!event.clipboardData || (doc.editFile && !isTeXInput(doc.editFile))) return;
+  const { value, selectionStart, selectionEnd } = sourceField;
+  if (selectionStart === selectionEnd) return;
+  const selected = expandTeXSelection(
+    value,
+    selectionStart,
+    selectionEnd,
+    doc.editFile ? activeShorthandMode() : undefined,
+  );
+  if (selected === value.slice(selectionStart, selectionEnd)) return;
+  event.clipboardData.setData('text/plain', selected);
+  event.preventDefault();
+  if (event.type === 'cut') {
+    sourceField.setRangeText('', selectionStart, selectionEnd, 'start');
+    changeSource(sourceField.value);
+  }
+}
+sourceField.addEventListener('copy', copySourceText);
+sourceField.addEventListener('cut', copySourceText);
 sourceField.addEventListener('select', () => {
   if (document.activeElement !== sourceField) return;
   const pos = sourceField.selectionStart,
@@ -1708,7 +1760,7 @@ function copyObjects(event) {
   } catch {
     text = activeSource();
   }
-  event.clipboardData.setData('text/plain', text);
+  event.clipboardData.setData('text/plain', portableTeX(text, doc.assets));
   event.clipboardData.setData(objectClipboardType, JSON.stringify({ version: 1, objects }));
   event.preventDefault();
   if (event.type === 'cut') canvas.action('delete');
@@ -1743,7 +1795,7 @@ document.addEventListener('paste', (e) => {
     } catch {}
   }
   const text = e.clipboardData?.getData('text/plain');
-  if (text && (looksLikeTeX(text) || looksLikeDiagramLink(text))) {
+  if (text && (looksLikeTeX(text) || looksLikeDiagramLink(text) || expandTeXShorthands(text) !== text)) {
     e.preventDefault();
     Promise.resolve()
       .then(() => showDocument(imported('Pasted figure', text)))
@@ -1827,6 +1879,7 @@ async function initialize() {
   }
   await showDocument(route || restored || newDocument(), !!route || !restored, true);
   if (route) clearRoute();
+  openReferenceRoute();
   if (routeError) info(routeError);
   canvas.setSnap(snap);
   uiPressed('snap', snap);
@@ -1841,8 +1894,15 @@ function linkedDocument() {
 function clearRoute() {
   window.history.replaceState(null, '', location.pathname + location.search);
 }
+function openReferenceRoute() {
+  if (location.hash !== '#shorthands') return false;
+  openShorthandReference();
+  clearRoute();
+  return true;
+}
 window.addEventListener('hashchange', async () => {
   try {
+    if (openReferenceRoute()) return;
     const next = linkedDocument();
     if (next) {
       await showDocument(next);

@@ -480,22 +480,46 @@ try {
   );
   await checkPage('inline object label editor', "!!document.querySelector('.dw-label-editor input')");
   await evaluate(
-    "(()=>{const input=document.querySelector('.dw-label-editor input');input.value='A_1';input.dispatchEvent(new Event('input',{bubbles:true}));input.form.requestSubmit();})()",
+    "(()=>{const input=document.querySelector('.dw-label-editor input');input.value='/Hom(/bX,cY) + sF + sfZ';input.dispatchEvent(new Event('input',{bubbles:true}));input.form.requestSubmit();})()",
   );
-  await checkPage('renamed diagram object', "document.querySelector('#source').value.includes('A_1')");
-  assert.match(await currentSource(), /from=q2, to=q3/);
+  const expectedLabel = String.raw`\operatorname{Hom}(\mathbb{X},\mathcal{Y}) + \mathscr{F} + \mathsf{Z}`;
+  await checkPage(
+    'canonical diagram label',
+    "document.querySelector('#source').value.includes(" + JSON.stringify(expectedLabel) + ')',
+  );
+  const editedDiagram = await currentSource();
+  assert.match(editedDiagram, /from=q2, to=q3/);
   await click('undo');
   await checkPage(
     'diagram edit undo',
     'document.querySelector("#source").value===' + JSON.stringify(importedDiagram),
+  );
+  await click('redo');
+  await checkPage(
+    'redo expanded label',
+    'document.querySelector("#source").value===' + JSON.stringify(editedDiagram),
   );
   await buttonByText('.dw-bar button', 'Done');
   await checkPage(
     'native proof of Quiver curves and higher cell',
     "!document.querySelector('.dw') && document.querySelector('.compiled-board').dataset.stale==='false' && !!document.querySelector('.compiled-figure img')",
   );
+  const native = await readFile(await download('export-tex', '.tex'), 'utf8');
+  assert.ok(native.includes(expectedLabel) && !native.includes('/Hom'));
+  assert.ok(native.includes('\\usepackage[mathscr]{euscript}'));
+  await click('file');
+  await click('shorthands');
+  await evaluate(
+    "const search=document.querySelector('input[aria-label=\"Search math shorthands\"]');search.value='/Spec';search.dispatchEvent(new Event('input',{bubbles:true}));",
+  );
+  await checkPage(
+    'searchable operators',
+    "document.querySelector('.shorthand-results')?.innerText.includes('\\\\operatorname{Spec}')",
+  );
   assert.deepEqual(await evaluate('pageErrors'), []);
-  console.log('PASS visual Quiver import, native higher-cell labeling, undo and compiled figure');
+  console.log(
+    'PASS visual Quiver import, math shorthands, undo, native TeX download, typeset proof and searchable reference',
+  );
 } catch (error) {
   if (evaluate) {
     const state = await evaluate(

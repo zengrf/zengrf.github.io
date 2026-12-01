@@ -1,3 +1,5 @@
+import { expandLabelShorthands } from './math-shorthand.mjs';
+import { attachShorthandInput } from './shorthand-ui.mjs';
 import { el, button, field, modal } from './dom.mjs';
 
 export const squareExample = [
@@ -264,9 +266,17 @@ export function plotEditor(source, apply) {
       (key === 'ymode' && ['loglogaxis', 'semilogyaxis'].includes(region.name));
     const initial = getOpt(region.options, key) || (envLog ? 'log' : '');
     const input = choices ? optionList(choices, initial) : el('input', { value: initial });
+    const isLabel = key === 'xlabel' || key === 'ylabel';
+    if (isLabel) attachShorthandInput(input, 'label');
     input.oninput = input.onchange = () => {
-      if (input.value === initial) axisChanges.delete(key);
-      else axisChanges.set(key, input.value ? key + '=' + input.value : envLog ? key + '=normal' : null);
+      const value = isLabel ? expandLabelShorthands(input.value) : input.value;
+      if (value === initial) {
+        axisChanges.delete(key);
+        return;
+      }
+      const option =
+        isLabel && value && groupAt(value, 0, '{', '}')?.end !== value.length ? '{' + value + '}' : value;
+      axisChanges.set(key, option ? key + '=' + option : envLog ? key + '=normal' : null);
     };
     config.append(field(label, input));
   }
@@ -322,7 +332,8 @@ export function plotEditor(source, apply) {
     const row = el('div', { class: 'fields' });
     const initialLegend = m.legend ? raw.slice(m.legend.start + 1, m.legend.end - 1) : '';
     const legend = el('input', { value: state.legend ?? initialLegend, 'aria-label': 'Legend entry' });
-    legend.oninput = () => put(i, { legend: legend.value });
+    attachShorthandInput(legend, 'label');
+    legend.oninput = () => put(i, { legend: expandLabelShorthands(legend.value) });
     row.append(field('Legend', legend));
     if (m.payload) {
       const initial = raw.slice(m.payload.start + 1, m.payload.end - 1),

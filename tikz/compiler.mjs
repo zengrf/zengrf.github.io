@@ -1,4 +1,5 @@
 import { embeddedBitmap } from './compiler-raster.mjs';
+import { expandTeXAssets } from './shorthand-files.mjs';
 import { prepareTeX } from './tex-import.mjs';
 
 let worker,
@@ -73,6 +74,7 @@ export function compileTikz(source, { signal, assets = {}, output = 'svg' } = {}
     stop();
     settle(new DOMException('Superseded by another compilation', 'AbortError'));
   }
+  assets = expandTeXAssets(assets, source);
   const { document, lineMap } = prepareTeX(source, assets),
     cacheKey = output === 'svg' && !Object.keys(assets).length ? document : null;
   if (cacheKey && cached.has(cacheKey)) return Promise.resolve(cached.get(cacheKey));

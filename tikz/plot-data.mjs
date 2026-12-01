@@ -1,3 +1,5 @@
+import { expandLabelShorthands } from './math-shorthand.mjs';
+import { attachShorthandInput } from './shorthand-ui.mjs';
 import { el, field, button, modal } from './dom.mjs';
 import { fitData } from './plot-math.mjs';
 import { uid, titleOf, pretty, number, params } from './plot-editors.mjs';
@@ -33,7 +35,7 @@ export function editData(axis, old, save) {
     accept: '.csv,.tsv,.txt,text/csv',
     'aria-label': 'Open data table',
   });
-  const label = text(old?.label || '');
+  const label = attachShorthandInput(text(old?.label || ''), 'label');
   const mapping = el('div', {}),
     feedback = el('small', { role: 'status' });
   let table,
@@ -113,7 +115,7 @@ export function editData(axis, old, save) {
           kind: 'data',
           points,
           color: old?.color || 'blue',
-          label: label.value.trim(),
+          label: expandLabelShorthands(label.value.trim()),
           style: display.value,
         });
       },
@@ -133,7 +135,7 @@ export function fitDialog(curve, save) {
   ];
   const type = choose(options, 'linear'),
     result = el('output', { class: 'pw-result' }),
-    label = text('Fit');
+    label = attachShorthandInput(text('Fit'), 'label');
   let candidate, error;
   function preview() {
     try {
@@ -176,7 +178,7 @@ export function fitDialog(curve, save) {
   modal('Fit or interpolate', form(field('Method', type), result, field('Legend entry', label)), {
     accept: () => {
       if (!candidate) throw new Error(error || 'Fit unavailable.');
-      save({ ...candidate, id: uid(), label: label.value.trim() });
+      save({ ...candidate, id: uid(), label: expandLabelShorthands(label.value.trim()) });
     },
   });
 }
