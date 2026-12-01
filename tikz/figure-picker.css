@@ -277,3 +277,57 @@ dialog.examples-gallery[open] {
 .example-grid button[hidden] {
   display: none;
 }
+
+.empty-state {
+  width: min(620px, 91%);
+}
+.start-examples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(4px, 1vw, 12px);
+  margin: 14px auto;
+}
+.start-examples a {
+  pointer-events: auto;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  overflow: hidden;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  text-decoration: none;
+  box-shadow: 0 2px 5px #39281915;
+}
+.start-examples img {
+  display: block;
+  object-fit: contain;
+  width: 100%;
+  height: clamp(76px, min(16vw, 24vh), 166px);
+  padding: clamp(4px, 1vw, 12px);
+}
+.start-examples span {
+  display: grid;
+  align-items: center;
+  min-height: 35px;
+  padding: 5px;
+  background: var(--paper);
+  border-top: 1px solid var(--hair);
+  font: 500 clamp(12px, 1.4vw, 15px)/1.2 var(--display);
+}
+.start-examples a:is(:hover,:focus-visible), .example-grid button:is(:hover,:focus-visible) {
+  border-color: var(--accent);
+  box-shadow: 0 2px 6px #39281926;
+}
+.example-grid h3 {
+  grid-column: 1/-1;
+  font: 600 18px/1.25 var(--display);
+  margin: 4px 0 0;
+}
+.example-grid .featured-example {
+  grid-template-rows: clamp(110px, 17vh, 152px) auto;
+}
+@media(max-height: 460px) {
+  .start-examples { margin-block: 4px; }
+  .start-examples img { height: 50px; padding: 3px; }
+}

@@ -201,6 +201,8 @@ try {
     'blank editor',
     "document.documentElement?.dataset.ready==='true' && !document.querySelector('#empty-state').hidden",
   );
+  const starterTitles = await evaluate("Array.from(document.querySelectorAll('.start-examples a'), a => a.textContent)");
+  assert.deepEqual(starterTitles, ['E8 Coxeter plane', 'Integral Apollonian packing', 'Möbius strip']);
   await checkPage('recovered offline installation', '!!navigator.serviceWorker.controller');
   assert.equal(interrupted, 2);
   console.log('PASS offline installation recovered after interrupted downloads');
@@ -895,6 +897,10 @@ try {
   await click('file');
   await buttonByText('#file-dialog button', 'Examples');
   await checkPage('example collection controls', "!!document.querySelector('dialog.examples-gallery[open] [aria-label=\"Search examples\"]')");
+  await setControl('Example collection', 'Featured', 'change');
+  assert.deepEqual((await visibleExamples()).slice(0, 3), starterTitles);
+  assert.equal((await visibleExamples()).length, 6);
+  await setControl('Example collection', 'All examples', 'change');
   await setControl('Search examples', 'exact rows', 'input');
   await setControl('Example collection', 'Starter', 'change');
   assert.deepEqual(await visibleExamples(), []);

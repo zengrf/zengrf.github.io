@@ -16,7 +16,7 @@ self.TIKZ_CACHE = {
     "../slides/kiwari-starter/lib/fonts/font-4.ttf": "sha256-tTat+g9XRs+9FI2KGmaVQDZu3vLIXEtJRQeYoDe9kow=",
     "../slides/kiwari-starter/lib/fonts.css": "sha256-rIH4taoL2ZyfMIqvvuuUGNmxUlsWwqm/D1NweUeZxSc=",
     "advanced-examples.mjs": "sha256-XE1ZFHF3wJmHTcOk0dNUOsKiarl+lH7AyC2czJxMEow=",
-    "app.mjs": "sha256-XilRb+VFvYYhv7ZY/m5NXKycHtoRPk5luQNjNf30NJc=",
+    "app.mjs": "sha256-E49qgBQOGoXCY6g0lYMYZhO2VTVmu1DPZVkmSXE7ep8=",
     "canvas-render.mjs": "sha256-FNtbonZaSLnMZ4+/U6pFi0mi+hgVE+MNnsQjRaog0c8=",
     "canvas.mjs": "sha256-Hrbz9yoxVk/qppptBGpTf1vPMhpSaJaY1fbcf3SVkwg=",
     "commands.mjs": "sha256-FV90F9U9SkBjwY8JkQQBEwVUjokidA/U1FLAsPB9hPY=",
@@ -63,14 +63,15 @@ self.TIKZ_CACHE = {
     "example-previews/singular-value-geometry.svg": "sha256-L7J8bDzJZxkbiFjBFmw9h8z5V8L73FdqX9gy8dArVjU=",
     "example-previews/subquotient-nine-lemma.svg": "sha256-2PKF8VJA+n6M/eebt1zw1I1AnJYdUHZSsnh0UimrUQI=",
     "example-previews/tangent-circles.svg": "sha256-TPAhJ4HKmKEO0KcD0h/RlHJRKGbmbHLf2qK1IvOWtOA=",
-    "examples-gallery.mjs": "sha256-txygrVGTW2jBWOXbEUwy7+0Q2enFFXotPYvDSe9M7ZY=",
+    "examples-gallery.mjs": "sha256-kW88BXGb2ROspfJhV43dKRS9v/ydivxXJDgwfh071Eg=",
+    "featured-examples.mjs": "sha256-j8G8nkYwcIAPLhcrtJr4LP2d8GVvm0vwa/smmPUcAl8=",
     "figure-insert.mjs": "sha256-14AhO6PtAU84/L+ctuc9rDlUbg/URVSaP8m80ZC+HH4=",
-    "figure-picker.css": "sha256-A0OSPm5G4NjWM76AG5YKv+XsUpDi1My8lvAim20DRcE=",
+    "figure-picker.css": "sha256-AupQMC/tGO7ML8vZdNgaie+ejb91TrIyxVRpL9u23Mw=",
     "figure-picker.mjs": "sha256-uC/9bzMsiaeDufWT2uBYaK2A0bqNgTQBvvDVXlQ8ebg=",
     "geometry.mjs": "sha256-UDuz40oK0LN9QXY8t8wkyxIwOqtZc+m+YGK2Pua9HxM=",
     "grid-dialog.mjs": "sha256-piOuyle0QtcpxEayXWx35s0KJ5HQ9oR4vbVzi+Zz1uk=",
     "grid.mjs": "sha256-4s8WjCZ+6jM+ZCjHKdDJgiWTuup4FRNNxAkVNyK3F78=",
-    "index.html": "sha256-hmbfXKyEuMnSZ+5WsBtexoOrEkkFQZZZVTUToqr7qoM=",
+    "index.html": "sha256-6J4OW/FlqqlVVB1AJR1y0BfNJQehFEIy2e0HQdzph9g=",
     "inspector.mjs": "sha256-ReNaMqeGl+9roqRg+2kxPUYp0AJXoOlHcq7Jrd2o5sg=",
     "lib/fflate.mjs": "sha256-jMH2h+AVnpd63ba4XidNvRHmIs8VH0/Le4XUliLqQ+c=",
     "math-labels.mjs": "sha256-HcmjihfccBmcDsWAIGk4aJBrEaHpce44+R9FRgZlO8I=",
@@ -159,5 +160,5 @@ self.TIKZ_CACHE = {
     "tex-engine/vfs/lazyfs.js": "sha256-LEi77Nb+2nDBjuKBLGohgjLXdszDOmU6CvBzZ7a5Rko=",
     "tex-engine/worker.js": "sha256-WvSkEJ+b2nQSCYaTqWXNrShji+VFN+ehNEwMpScEgZc="
   },
-  "version": "0944736d63f0b23c"
+  "version": "38fa470e23926ada"
 };

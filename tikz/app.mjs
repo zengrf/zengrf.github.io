@@ -27,6 +27,7 @@ import { diagramMacros } from './diagram-macros.mjs';
 import { attachProofViewport } from './proof-viewport.mjs';
 import { openViewportMenu } from './viewport-menu.mjs';
 import { isMacPlatform } from './viewport-gestures.mjs';
+import { exampleArtwork, exampleKey as featuredKey, featuredTitles } from './featured-examples.mjs';
 import { createCanvas, presetAt } from './canvas.mjs';
 import { shapePresets, presetById } from './shape-presets.mjs';
 import { openShapePicker, shapeThumbnail } from './shape-picker.mjs';
@@ -724,6 +725,14 @@ function emptyState() {
     visualSession ||
     doc.objects.length > 0 ||
     activeSource().replace(/\\(begin|end)\{tikzpicture\}|%[^\n]*|\s/g, '') !== '';
+  const start = $('.start-examples');
+  if (!$('#empty-state').hidden && !start.childElementCount) {
+    start.append(
+      ...featuredTitles
+        .slice(0, 3)
+        .map((title) => el('a', { href: '#example=' + featuredKey(title) }, ...exampleArtwork(title))),
+    );
+  }
 }
 function refreshInspector() {
   drawInspector(inspector, doc, selection, {
@@ -1570,6 +1579,7 @@ const documentActions = new Set([
   'insert-plot',
   'insert-surface',
   'advanced-examples',
+  'featured-examples',
   'insert-example',
   'plot',
   'diagram',
@@ -1849,6 +1859,9 @@ async function action(command, options = {}) {
         break;
       case 'insert-example':
         examples(undefined, true);
+        break;
+      case 'featured-examples':
+        await examples('Featured');
         break;
       case 'advanced-examples':
         examples('Advanced');
@@ -2385,6 +2398,7 @@ async function openToolRoute() {
     '#gestures': 'keys',
     '#surfaces': 'insert-surface',
     '#examples': 'examples',
+    '#featured-examples': 'featured-examples',
     '#advanced-examples': 'advanced-examples',
     '#shorthands': 'shorthands',
     '#insert-diagram': 'insert-diagram',
