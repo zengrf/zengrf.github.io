@@ -1,0 +1,148 @@
+.inset-dialog.custom-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(900px, calc(100vw - 24px));
+  max-height: min(90dvh, 760px);
+  overflow: hidden;
+}
+.inset-dialog > .inset-editor {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.inset-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 12px 10px;
+}
+.inset-tools,
+.inset-element-props,
+.inset-sidebar,
+.inset-axis-labels {
+  display: flex;
+  gap: 7px;
+}
+.inset-tools {
+  align-items: center;
+  padding: 7px 0;
+}
+.inset-editor-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 230px);
+  min-height: 0;
+  gap: 12px;
+}
+.inset-page {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  min-width: 0;
+}
+.inset-sketch {
+  width: 100%;
+  height: clamp(220px, 47vh, 440px);
+  min-height: 180px;
+  max-height: 52vh;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  touch-action: none;
+}
+.inset-sketch [data-vertex] {
+  cursor: grab;
+}
+.inset-sketch [data-item] {
+  cursor: pointer;
+}
+.inset-status {
+  min-height: 1.2em;
+  font-size: 13px;
+  color: var(--muted);
+}
+.inset-sidebar,
+.inset-element-props {
+  flex-direction: column;
+}
+.inset-sidebar {
+  overflow-y: auto;
+  max-height: 52vh;
+  padding-right: 5px;
+}
+.inset-editor .field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 13px;
+}
+.inset-editor .field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+.inset-editor :is(button, input, select) {
+  font: inherit;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--field);
+  color: var(--ink);
+  padding: 5px 7px;
+}
+.inset-editor details,
+.s3-fields details {
+  min-width: 0;
+}
+.inset-editor details[open] > *:not(summary),
+.s3-fields .inset-axis-labels {
+  margin-block: 6px;
+}
+.inset-axis-labels > .field {
+  flex: 1;
+  min-width: 0;
+}
+.scene-palette-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.scene-palette-list button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.scene-palette-strip {
+  display: inline-flex;
+}
+.scene-palette-strip i {
+  width: 5px;
+  height: 13px;
+}
+.inset-editor summary {
+  cursor: pointer;
+}
+.inset-editor-body .s3-row {
+  flex-wrap: wrap;
+}
+@media (max-width: 650px) {
+  .inset-editor-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 4px;
+  }
+  .inset-sketch {
+    height: 24vh;
+    min-height: 125px;
+  }
+  .inset-sidebar {
+    max-height: 31dvh;
+    min-height: 0;
+  }
+  .inset-tools {
+    flex-wrap: wrap;
+  }
+  .inset-dialog.custom-dialog > .inset-editor {
+    padding: 0 10px 6px;
+  }
+  .inset-dialog.custom-dialog .dialog-foot {
+    padding: 7px 10px;
+  }
+}

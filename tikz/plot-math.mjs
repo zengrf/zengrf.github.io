@@ -312,7 +312,7 @@ export function curvePoint(curve, t, options = {}) {
   const p = paramEvaluator(curve, options)(t);
   return finite(p) ? p : null;
 }
-function clipSegment(a, b, v) {
+export function clipSegment(a, b, v) {
   let lo = 0,
     hi = 1;
   for (const [u, du, mini, maxi] of [

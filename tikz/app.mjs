@@ -30,7 +30,7 @@ import { diagramMacros } from './diagram-macros.mjs';
 import { attachProofViewport } from './proof-viewport.mjs';
 import { openViewportMenu } from './viewport-menu.mjs';
 import { isMacPlatform } from './viewport-gestures.mjs';
-import { exampleArtwork, exampleKey as featuredKey, featuredTitles } from './featured-examples.mjs';
+import { exampleArtwork, exampleKey as featuredKey, startCollections } from './featured-examples.mjs';
 import { createCanvas, presetAt } from './canvas.mjs';
 import { shapePresets, presetById } from './shape-presets.mjs';
 import { openShapePicker, shapeThumbnail } from './shape-picker.mjs';
@@ -744,11 +744,14 @@ function emptyState() {
     activeSource().replace(/\\(begin|end)\{tikzpicture\}|%[^\n]*|\s/g, '') !== '';
   const start = $('.start-examples');
   if (!$('#empty-state').hidden && !start.childElementCount) {
-    start.append(
-      ...featuredTitles
-        .slice(0, 3)
-        .map((title) => el('a', { href: '#example=' + featuredKey(title) }, ...exampleArtwork(title))),
-    );
+    const filters = $('.start-collections');
+    function show(label) {
+      start.replaceChildren(...startCollections[label].map((title) =>
+        el('a', { href: '#example=' + featuredKey(title) }, ...exampleArtwork(title))));
+      for (const control of filters.children) control.setAttribute('aria-pressed', String(control.textContent === label));
+    }
+    for (const label of Object.keys(startCollections)) filters.append(button(label, () => show(label)));
+    show('Featured');
   }
 }
 function refreshInspector() {

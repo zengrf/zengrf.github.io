@@ -192,5 +192,11 @@ export function removeSceneObject(objects, id) {
       }
     }
   } while (changed);
-  return result.filter((o) => !removed.has(o.id));
+  return result
+    .filter((o) => !removed.has(o.id))
+    .map((o) => {
+      if (o.kind !== 'inset' || !o.items.some((i) => i.kind === 'projection' && removed.has(i.sourceId)))
+        return o;
+      return { ...o, items: o.items.filter((i) => i.kind !== 'projection' || !removed.has(i.sourceId)) };
+    });
 }

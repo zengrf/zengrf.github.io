@@ -27,6 +27,8 @@
   <link rel="stylesheet" href="./figure-picker.css">
   <link rel="stylesheet" href="./shape-picker.css">
   <link rel="stylesheet" href="./scene3d-workspace.css">
+  <link rel="stylesheet" href="./scene3d-presets.css">
+  <link rel="stylesheet" href="./scene3d-inset.css">
   <script defer src="./offline.js"></script>
   <script type="module" src="./app.mjs"></script>
 </head>
@@ -111,6 +113,7 @@
           <svg id="canvas" xmlns="http://www.w3.org/2000/svg" role="application" tabindex="0" aria-label="Figure canvas"></svg>
           <div class="empty-state" id="empty-state" hidden>
             <p>Start a figure</p>
+            <div class="start-collections" role="group" aria-label="Start gallery collection"></div>
             <nav class="start-examples" aria-label="Featured examples"></nav>
             <div>
               <button type="button" data-action="open" class="quiet-action" aria-label="Open .tex" title="Open .tex" ><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-open"></use></svg><span>Open .tex</span></button>              <button type="button" data-action="paste-tex" class="quiet-action">Paste TeX</button>

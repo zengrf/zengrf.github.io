@@ -1,3 +1,5 @@
+import { number, text, hex, vector } from './scene3d-values.mjs';
+import { insetDefaults, normalizeInset, appendInsets } from './scene3d-inset.mjs';
 import { vectorField, implicitMesh, validateSpatialExpression } from './scene3d-fields.mjs';
 import { compileExpression } from './plot-math.mjs';
 import { surfaceDefinition, surfaceDefaults, surfacePresets, branchRegions } from './surface-definitions.mjs';
@@ -16,6 +18,7 @@ const tau = 2 * Math.PI,
   metal = '#765640',
   red = '#a14b39';
 const names = {
+  inset: '2D inset',
   implicit: 'Implicit surface',
   field: 'Vector field',
   surface: 'Surface',
@@ -58,6 +61,8 @@ export function sceneDefaults() {
 }
 function shapeDefaults(kind, presetId) {
   switch (kind) {
+    case 'inset':
+      return insetDefaults();
     case 'point':
       return { at: zero(), radius: 3, text: 'P' };
     case 'label':
@@ -160,30 +165,6 @@ export function objectDefaults(kind, presetId) {
     ...shape,
   };
 }
-function number(v, key, limit = 10000, min = -limit, integer = false) {
-  if (
-    (typeof v !== 'number' && (typeof v !== 'string' || !v.trim())) ||
-    !Number.isFinite(+v) ||
-    +v < min ||
-    +v > limit ||
-    (integer && !Number.isInteger(+v))
-  )
-    throw new Error('Invalid ' + key + ' (expected ' + min + ' to ' + limit + ').');
-  return +v;
-}
-function text(value, label, limit) {
-  if (typeof value !== 'string' || value.length > limit) throw new Error('Invalid ' + label + '.');
-  return value;
-}
-function vector(value, key, limit = 10000) {
-  if (!Array.isArray(value) || value.length !== 3) throw new Error(key + ' requires three coordinates.');
-  return value.map((x) => number(x, key, limit));
-}
-function hex(value) {
-  if (typeof value !== 'string' || !/^#[a-f\d]{6}$/i.test(value))
-    throw new Error('Choose a six-digit RGB color.');
-  return value.toLowerCase();
-}
 function normalizeObject(input) {
   if (!input || typeof input !== 'object') throw new Error('Invalid scene object.');
   const { kind } = input;
@@ -208,6 +189,7 @@ function normalizeObject(input) {
   if (core.scale.some((x) => Math.abs(x) < 0.000001)) throw new Error('Each scale must be nonzero.');
   if (!Object.hasOwn(names, kind)) return validateConstruction({ ...input, ...core });
   const o = { ...defaults, ...input };
+  if (kind === 'inset') return { ...core, ...normalizeInset(o) };
   if (kind === 'surface') return { ...core, surface: surfaceDefinition(o.surface).p };
   if (kind === 'point' || kind === 'label') {
     const out = { ...core, at: vector(o.at, 'point'), text: text(o.text, 'label', 4096) };
@@ -289,8 +271,22 @@ function normalized(input) {
     occlusion: input.occlusion ?? 'wireframe',
     objects: input.objects.map(normalizeObject),
   };
+  if (input.axisStyle) {
+    const a = input.axisStyle;
+    scene.axisStyle = {
+      color: hex(a.color ?? metal),
+      width: number(a.width ?? 0.75, 'axis width', 8, 0.05),
+      arrows: a.arrows !== false,
+      labels: ['x', 'y', 'z'].map((v, i) => text(a.labels?.[i] ?? v, 'axis label', 100)),
+    };
+  }
+  if (input.printWidth != null) scene.printWidth = number(input.printWidth, 'print width (cm)', 40, 1);
   if (new Set(scene.objects.map((o) => o.id)).size !== scene.objects.length)
     throw new Error('Scene object identifiers must be unique.');
+  const curves = new Set(scene.objects.filter((o) => o.kind === 'curve').map((o) => o.id));
+  for (const o of scene.objects)
+    if (o.kind === 'inset' && o.items.some((i) => i.kind === 'projection' && !curves.has(i.sourceId)))
+      throw new Error('An inset projection needs its original space curve.');
   if (input.camera) {
     const c = input.camera;
     if (
@@ -409,6 +405,23 @@ function drawNumericalObject(o, interactive, draw) {
   }
   for (const { points, style } of entry.paths) draw(points, style);
 }
+export function curveProjection(curves, item, interactive = false) {
+  const o = curves.get(item.sourceId);
+  if (!o || o.kind !== 'curve') return null;
+  const transform = objectTransform(o),
+    i = 'xyz'.indexOf(item.plane[0]),
+    j = 'xyz'.indexOf(item.plane[1]);
+  const runs = [];
+  drawNumericalObject(o, interactive, (points) =>
+    runs.push(
+      points.map((point) => {
+        const xyz = transform.forward(point);
+        return [xyz[i], xyz[j]];
+      }),
+    ),
+  );
+  return { ink: o.color, runs };
+}
 function parametricDefinition(o, camera) {
   const evaluate = evaluator(o);
   return {
@@ -483,7 +496,7 @@ export function sceneGeometry(input, { interactive = false } = {}) {
     marks.push({ objectId, kind, xyz, x, y, text, ink, radius, opacity });
   }
   for (const o of objects) {
-    if (!o.visible) continue;
+    if (!o.visible || o.kind === 'inset') continue;
     const transform = objectTransform(o);
     const depth = o.opacity > 0 ? occluders : null;
     const depthPoint = (p) => camera.project(transform.forward(p));
@@ -595,8 +608,11 @@ export function sceneGeometry(input, { interactive = false } = {}) {
       a[i] = occupied ? Math.min(-worldSpan * 0.12, lo[i] * 1.12) : -1.5;
       b[i] = occupied ? Math.max(worldSpan * 0.24, hi[i] * 1.14) : 1.5;
       end[i] = b[i] + worldSpan * 0.05;
-      path(null, 'axis', [a, b], { ink: metal, width: 0.75, arrow: true });
-      mark(null, 'label', end, 'xyz'[i], metal, 0);
+      const style = s.axisStyle,
+        ink = style?.color ?? metal,
+        label = style?.labels[i] ?? 'xyz'[i];
+      path(null, 'axis', [a, b], { ink, width: style?.width ?? 0.75, arrow: style?.arrows !== false });
+      if (label) mark(null, 'label', end, label, ink, 0);
     }
   const orderedPaths = [
     ...faces.sort((a, b) => a.depth - b.depth).map((f) => f.path),
@@ -622,5 +638,17 @@ export function sceneGeometry(input, { interactive = false } = {}) {
     const zOrder = new Map(objects.map((obj, index) => [obj.id, index]));
     ordered.sort((a, b) => (zOrder.get(a.objectId) ?? -1) - (zOrder.get(b.objectId) ?? -1));
   }
-  return { basis: camera.basis, bounds: box, paths: paint, marks, paint: ordered };
+  const curves = new Map(objects.filter((o) => o.kind === 'curve').map((o) => [o.id, o]));
+  const insetFrames = appendInsets(
+    objects.filter((o) => o.kind === 'inset' && o.visible),
+    camera,
+    box,
+    paint,
+    marks,
+    ordered,
+    interactive,
+    occupied || s.axes,
+    (item) => curveProjection(curves, item, interactive),
+  );
+  return { basis: camera.basis, bounds: box, paths: paint, marks, paint: ordered, insetFrames };
 }

@@ -1,9 +1,11 @@
+import { insetInspector } from './scene3d-inset-ui.mjs';
 import { editPlaneVertex } from './scene3d-model.mjs';
 import { el, button, field } from './dom.mjs';
 import { surfaceDefaults, surfacePresets } from './surface-model.mjs';
 import { constructionTools, constructionCandidates, constructionStatus } from './scene3d-constructions.mjs';
 
 export function objectInspector(object, objects, edit, { activeVertex = 0, onVertex = () => {} } = {}) {
+  if (object.kind === 'inset') return insetInspector(object, edit, objects);
   const panel = el('div', { class: 's3-fields' });
   function input(title, value, apply, type = 'number', options = {}) {
     const node = el('input', {
@@ -291,6 +293,81 @@ export function objectInspector(object, objects, edit, { activeVertex = 0, onVer
     ])
       vector(transforms, label, object[key], (o, i, v) => (o[key][i] = v));
     panel.append(transforms);
+  }
+  return panel;
+}
+
+export function selectionInspector(objects, apply) {
+  const panel = el('div', { class: 's3-fields' });
+  const same = (key) => objects.every((o) => o[key] === objects[0][key]);
+  const samples = el('div', { class: 's3-pairs' });
+  const color = el('input', {
+    type: 'color',
+    value: objects[0].color,
+    'aria-label': 'Selection stroke color',
+  });
+  color.onchange = () =>
+    apply((o) => {
+      o.color = color.value;
+    });
+  samples.append(field('Stroke', color));
+  for (const [key, name, options] of [
+    ['width', 'Line width', { min: 0, max: 40 }],
+    ['opacity', 'Opacity', { min: 0, max: 1 }],
+  ]) {
+    const input = el('input', {
+      type: 'number',
+      step: 'any',
+      ...options,
+      value: same(key) ? objects[0][key] : '',
+      placeholder: 'Mixed',
+      'aria-label': 'Selection ' + name.toLowerCase(),
+    });
+    input.onchange = () => {
+      if (input.reportValidity() && Number.isFinite(input.valueAsNumber))
+        apply((o) => {
+          o[key] = input.valueAsNumber;
+        });
+    };
+    samples.append(field(name, input));
+  }
+  const dash = el('input', {
+    type: 'checkbox',
+    checked: same('dashed') && objects[0].dashed,
+    'aria-label': 'Selection dashed lines',
+  });
+  dash.indeterminate = !same('dashed');
+  dash.onchange = () =>
+    apply((o) => {
+      o.dashed = dash.checked;
+    });
+  samples.append(field('Dashed', dash));
+  panel.append(el('h3', {}, 'Selection appearance'), samples);
+  const movable = objects.filter((o) => !o.refs);
+  if (movable.length) {
+    const offset = el('div', { class: 's3-vector' });
+    const inputs = ['x', 'y', 'z'].map((axis, i) => {
+      const n = el('input', {
+        type: 'number',
+        step: 'any',
+        value: 0,
+        disabled: i === 2 && movable.every((o) => o.kind === 'inset'),
+        'aria-label': 'Move selection ' + axis,
+      });
+      offset.append(el('label', {}, el('span', {}, axis), n));
+      return n;
+    });
+    const group = el('fieldset', { class: 's3-coords' }, el('legend', {}, 'Translate by'), offset);
+    panel.append(
+      group,
+      button('Move selection', () => {
+        if (!inputs.every((i) => i.reportValidity() && Number.isFinite(i.valueAsNumber))) return;
+        const delta = inputs.map((n) => n.valueAsNumber);
+        apply((o) => {
+          if (!o.refs) o.origin = o.origin.map((v, i) => (o.kind === 'inset' && i === 2 ? 0 : v + delta[i]));
+        });
+      }),
+    );
   }
   return panel;
 }

@@ -1,332 +1,579 @@
-// Every tile creates an ordinary editable object. Curve equations use radians.
-import { objectDefaults, sceneDefaults, sceneGeometry } from './scene3d-model.mjs';
-import { surfacePresets } from './surface-model.mjs';
-import { shapeThumbnail } from './shape-picker.mjs';
-import { constructionTools, makeConstruction } from './scene3d-constructions.mjs';
-import { button, el, modal } from './dom.mjs';
+import { button, el, field, modal } from './dom.mjs';
+import { library } from './scene3d-presets.mjs';
+import { thumbnailArt } from './scene3d-preset-art.mjs';
+import {
+  changeCollection,
+  customCatalog,
+  customPreset,
+  readCollection,
+  selectionSnapshot,
+} from './scene3d-preset-store.mjs';
+export { library } from './scene3d-presets.mjs';
 
-const tau = 2 * Math.PI;
-const kinds = [
-  ['point', 'Point'],
-  ['label', 'Math label'],
-  ['segment', 'Segment'],
-  ['vector', 'Vector'],
-  ['polyline', 'Polyline'],
-  ['polygon', 'Polygon'],
-  ['circle', 'Circle'],
-  ['plane', 'Plane'],
-  ['box', 'Box'],
-];
-const curves = [
-  ['curve', 'Space curve', {}],
-  ['helix', 'Helix', { x: 'cos(t)', y: 'sin(t)', z: 't/4', tmin: -tau, tmax: tau }],
-  [
-    'trefoil',
-    'Trefoil knot',
+const svgNS = 'http://www.w3.org/2000/svg',
+  sprite = new URL('./scene3d-presets.svg', import.meta.url).href;
+const groups = ['Geometry', 'Solids', 'Curves', 'Surfaces', 'Fields', 'Constructions', 'Saved', 'Recent'];
+const fold = (s) =>
+  String(s ?? '')
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[-–_]/g, ' ');
+const recentLimit = 12;
+let previousGroup = 'Geometry';
+function icon(kind) {
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('s3-preset-icon');
+  const path = document.createElementNS(svgNS, 'path');
+  path.setAttribute(
+    'd',
     {
-      x: '(2+cos(3*t))*cos(2*t)',
-      y: '(2+cos(3*t))*sin(2*t)',
-      z: 'sin(3*t)',
-      tmin: 0,
-      tmax: tau,
-      samples: 180,
-    },
-  ],
-  [
-    'lissajous',
-    'Lissajous curve',
-    { x: 'sin(3*t)', y: 'sin(4*t+0.6)', z: 'sin(5*t)', tmin: 0, tmax: tau, samples: 200 },
-  ],
-  [
-    'viviani',
-    'Viviani curve',
-    { x: '1+cos(t)', y: 'sin(t)', z: '2*sin(t/2)', tmin: 0, tmax: 2 * tau, samples: 150 },
-  ],
-];
-const solids = [
-  [
-    'tetrahedron',
-    'Tetrahedron',
-    [
-      [1, 1, 1],
-      [1, -1, -1],
-      [-1, 1, -1],
-      [-1, -1, 1],
-    ],
-    [
-      [0, 1],
-      [0, 2],
-      [0, 3],
-      [1, 2],
-      [1, 3],
-      [2, 3],
-    ],
-  ],
-  [
-    'octahedron',
-    'Octahedron',
-    [
-      [1.5, 0, 0],
-      [-1.5, 0, 0],
-      [0, 1.5, 0],
-      [0, -1.5, 0],
-      [0, 0, 1.5],
-      [0, 0, -1.5],
-    ],
-    [
-      [0, 2],
-      [0, 3],
-      [0, 4],
-      [0, 5],
-      [1, 2],
-      [1, 3],
-      [1, 4],
-      [1, 5],
-      [2, 4],
-      [2, 5],
-      [3, 4],
-      [3, 5],
-    ],
-  ],
-];
-export const library = [
-  ...kinds.map(([kind, label]) => ({
-    id: kind,
-    label,
-    group: 'Geometry',
-    create: () => [objectDefaults(kind)],
-  })),
-  ...solids.map(([id, label, vertices, edges]) => ({
-    id,
-    label,
-    group: 'Geometry',
-    create: () =>
-      edges.map(([i, j]) => ({
-        ...objectDefaults('segment'),
-        name: label + ' ' + (i + 1) + '–' + (j + 1),
-        a: vertices[i].slice(),
-        b: vertices[j].slice(),
-      })),
-  })),
-  ...curves.map(([id, label, settings]) => ({
-    id,
-    label,
-    group: 'Curves',
-    create: () => [{ ...objectDefaults('curve'), name: label, ...settings }],
-  })),
-  {
-    id: 'sphere',
-    label: 'Sphere',
-    group: 'Surfaces',
-    create: () => {
-      const sphere = objectDefaults('surface', 'ellipsoid');
-      sphere.name = 'Sphere';
-      Object.assign(sphere.surface, { a: 1.5, b: 1.5, c: 1.5 });
-      return [sphere];
-    },
-  },
-  ...surfacePresets.map(({ id, label }) => ({
-    id: 'surface-' + id,
-    label,
-    group: 'Surfaces',
-    surface: id,
-    create: () => [objectDefaults('surface', id)],
-  })),
-  {
-    id: 'implicit',
-    label: 'Implicit surface',
-    group: 'Surfaces',
-    create: () => [objectDefaults('implicit')],
-  },
-  { id: 'field', label: 'Vector field', group: 'Fields', create: () => [objectDefaults('field')] },
-  {
-    id: 'radial',
-    label: 'Radial field',
-    group: 'Fields',
-    create: () => [
-      {
-        ...objectDefaults('field'),
-        name: 'Radial field',
-        fx: 'x',
-        fy: 'y',
-        fz: 'z',
-        min: [-1, -1, -1],
-        max: [1, 1, 1],
-        grid: 3,
-        factor: 0.45,
-        unit: true,
-      },
-    ],
-  },
-  {
-    id: 'parametric',
-    label: 'Parametric surface',
-    group: 'Surfaces',
-    create: () => [objectDefaults('parametric')],
-  },
-  ...constructionTools.map((tool) => ({
-    id: tool.kind,
-    label: tool.label,
-    group: 'Constructions',
-    construction: tool,
-    create: (objects, selected) => [makeConstruction(tool.kind, objects, selected)],
-  })),
-];
-const cache = new Map();
-function thumbnail(item) {
-  if (cache.has(item.id)) return cache.get(item.id).cloneNode(true);
-  let node;
-  if (item.surface && item.surface !== 'custom-graph') node = shapeThumbnail('wire-' + item.surface);
-  else {
-    const ns = 'http://www.w3.org/2000/svg';
-    node = document.createElementNS(ns, 'svg');
-    node.setAttribute('aria-hidden', 'true');
-    function part(tag, attrs) {
-      const child = document.createElementNS(ns, tag);
-      for (const [key, value] of Object.entries(attrs)) child.setAttribute(key, value);
-      node.append(child);
-    }
-    if (item.construction) {
-      node.setAttribute('viewBox', '0 0 70 42');
-      const paths = {
-        midpoint: 'M8 32 L62 10',
-        foot: 'M9 33 L61 33 M32 7 V33 M32 27 h6 v6',
-        intersection: 'M7 26 L53 14 L65 25 L21 36 Z M14 3 L54 39',
-        section: 'M9 25 C9 4 61 4 61 25 M9 25 C9 41 61 41 61 25 M9 25 C18 14 54 14 61 25 C52 32 16 32 9 25Z',
-      };
-      part('path', {
-        d: paths[item.id] || 'M10 30 L60 10',
-        fill: 'none',
-        stroke: 'currentColor',
-        'stroke-width': 1.5,
-      });
-      part('circle', { cx: 35, cy: item.id === 'foot' ? 33 : 21, r: 2.8, fill: '#ab5035' });
-    } else {
-      const g = sceneGeometry(
-        { ...sceneDefaults(), axes: false, objects: item.create() },
-        { interactive: true },
-      );
-      const b = g.bounds,
-        w = Math.max(0.5, b.right - b.left),
-        h = Math.max(0.5, b.top - b.bottom),
-        m = 0.14 * Math.max(w, h);
-      node.setAttribute(
-        'viewBox',
-        [0.5 * (b.left + b.right - w) - m, -0.5 * (b.top + b.bottom + h) - m, w + 2 * m, h + 2 * m].join(' '),
-      );
-      for (const path of g.paths) {
-        part('path', {
-          d:
-            path.points.map(([x, y], i) => (i ? 'L' : 'M') + x + ' ' + -y).join(' ') +
-            (path.closed ? ' Z' : ''),
-          stroke: path.ink,
-          fill: path.fill || 'none',
-          'fill-opacity': 0.15,
-          'stroke-width': 1.1,
-          'vector-effect': 'non-scaling-stroke',
-        });
-        if (path.arrow) {
-          const [x, y] = path.points.at(-1);
-          part('circle', { cx: x, cy: -y, r: m * 0.25, fill: path.ink });
-        }
-      }
-      for (const mark of g.marks) {
-        if (mark.kind === 'point')
-          part('circle', { cx: mark.x, cy: -mark.y, r: 0.08 * Math.max(w, h), fill: mark.ink });
-        else {
-          part('text', {
-            x: mark.x,
-            y: -mark.y,
-            'text-anchor': 'middle',
-            'dominant-baseline': 'central',
-            'font-size': 0.5 * Math.max(w, h),
-            fill: mark.ink,
-          });
-          node.lastChild.textContent = 'α';
-        }
-      }
-    }
-  }
-  cache.set(item.id, node);
-  return node.cloneNode(true);
+      options: 'M4 7h4m5 0h7M4 17h9m5 0h2M8 4v6m5 4v6',
+      star: 'm12 3 2.7 5.5 6 .9-4.4 4.3 1 6-5.3-2.8-5.3 2.8 1-6-4.4-4.3 6-.9Z',
+      clock: 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-8-5v5l3 2',
+    }[kind],
+  );
+  svg.append(path);
+  return svg;
 }
-export function chooseSceneObject(add, trigger) {
-  const body = el('div', { class: 's3-library' }),
-    query = el('input', { type: 'search', placeholder: 'Search objects', 'aria-label': 'Search 3D objects' });
-  const categories = el('div', { class: 's3-categories', 'aria-label': 'Object categories' });
-  const tiles = el('div', { class: 's3-tiles' }),
-    error = el('p', { hidden: true, role: 'alert' });
+function thumbnail(item, markup) {
+  const node = document.createElementNS(svgNS, 'svg');
+  node.setAttribute('viewBox', '0 0 110 72');
+  node.setAttribute('aria-hidden', 'true');
+  if (markup !== undefined) node.innerHTML = markup;
+  else {
+    const use = document.createElementNS(svgNS, 'use');
+    use.setAttribute('href', sprite + '#' + item.id);
+    node.append(use);
+  }
+  return node;
+}
+function configured(item, settings = {}, ink = '') {
+  return {
+    ...item,
+    create: (objects, selected) => {
+      const result = item.create(objects, selected, settings);
+      if (ink)
+        for (const o of result) {
+          o.color = ink;
+          if (o.fill) o.fill = ink;
+          if (o.kind === 'inset')
+            for (const item of o.items) {
+              item.color = ink;
+              if (item.fill) item.fill = ink;
+            }
+        }
+      return result;
+    },
+  };
+}
+function addRecent(collection, entry) {
+  collection.recent = [entry, ...collection.recent.filter((r) => r.id !== entry.id)].slice(0, recentLimit);
+}
+export function chooseSceneObject(add, trigger, { objects = [], selectedIds = [] } = {}) {
+  const body = el('div', { class: 's3-library' });
   const box = modal('Add a 3D object', body, { wide: true });
   box.classList.add('s3-library-dialog');
-  let group = 'Geometry',
+  const search = el('input', {
+    type: 'search',
+    placeholder: 'Search all objects',
+    'aria-label': 'Search 3D objects',
+    autocomplete: 'off',
+    spellcheck: 'false',
+  });
+  const mobileGroup = el(
+    'select',
+    { 'aria-label': 'Preset collection' },
+    el('option', { value: '', disabled: true }, 'All objects'),
+    ...groups.map((group) => el('option', { value: group }, group)),
+  );
+  const filters = el(
+    'div',
+    { class: 's3-preset-filters' },
+    search,
+    el('div', { class: 's3-preset-collection' }, mobileGroup),
+  );
+  const nav = el('nav', { class: 's3-categories', 'aria-label': 'Object categories' });
+  const tiles = el('div', { class: 's3-tiles', 'aria-label': 'Presets' });
+  const grid = el('div', { class: 's3-preset-grid' }, nav, tiles),
+    detail = el('section', { class: 's3-preset-detail', hidden: true });
+  const error = el('p', { class: 's3-preset-error', role: 'alert', hidden: true }),
+    count = el('output', { class: 's3-preset-count', 'aria-live': 'polite' });
+  const navButtons = new Map(),
+    customThumbnails = new Map();
+  let group = previousGroup,
+    collection = readCollection(),
+    choice = null,
+    detailReturn = null,
+    previewFrame = 0,
+    closed = false,
     chosen = false;
-  const buttons = new Map();
-  for (const name of ['Geometry', 'Surfaces', 'Curves', 'Fields', 'Constructions']) {
-    const b = button(name, () => {
-      group = name;
-      query.value = '';
-      redraw();
+  let observer,
+    customJobs = [],
+    idleHandle;
+  const idle = window.requestIdleCallback?.bind(window) ?? ((callback) => setTimeout(callback, 10));
+  const unidle = window.cancelIdleCallback?.bind(window) ?? clearTimeout;
+  function stopPreviews() {
+    observer?.disconnect();
+    customJobs = [];
+    if (idleHandle !== undefined) {
+      unidle(idleHandle);
+      idleHandle = undefined;
+    }
+    if (previewFrame) cancelAnimationFrame(previewFrame);
+    previewFrame = 0;
+  }
+  function fail(e) {
+    error.textContent = e.message;
+    error.hidden = false;
+  }
+  function guarded(fn) {
+    return (...args) => {
+      try {
+        return fn(...args);
+      } catch (e) {
+        fail(e);
+      }
+    };
+  }
+  function closePicked(entry, creator) {
+    add(creator);
+    chosen = true;
+    collection = changeCollection((s) => addRecent(s, entry), false);
+    box.close();
+  }
+  function customEntries() {
+    return collection.custom
+      .filter((r) => typeof r?.id === 'string' && typeof r.label === 'string' && Array.isArray(r.objects))
+      .map(customCatalog);
+  }
+  function updateCount(length) {
+    count.textContent = length + ' ' + (length === 1 ? 'preset' : 'presets');
+  }
+  function setMode(details) {
+    grid.hidden = filters.hidden = footer.hidden = details;
+    detail.hidden = !details;
+    error.hidden = true;
+    choice = null;
+    stopPreviews();
+  }
+  function goBack() {
+    setMode(false);
+    redraw();
+    const back =
+      detailReturn &&
+      [...tiles.querySelectorAll('[data-options]')].find((b) => b.dataset.options === detailReturn);
+    (back || search).focus();
+    detailReturn = null;
+  }
+  function loadThumbnail(job) {
+    if (!job.node.isConnected || detail.hidden === false || closed) return;
+    try {
+      if (!customThumbnails.has(job.item.id)) customThumbnails.set(job.item.id, thumbnailArt(job.item));
+      job.node.replaceChildren(thumbnail(job.item, customThumbnails.get(job.item.id)));
+    } catch {
+      job.node.textContent = '◇';
+    }
+  }
+  function requestThumbnail() {
+    if (idleHandle !== undefined || !customJobs.length) return;
+    idleHandle = idle(() => {
+      idleHandle = undefined;
+      const job = customJobs.shift();
+      if (job) loadThumbnail(job);
+      requestThumbnail();
     });
-    buttons.set(name, b);
-    categories.append(b);
   }
   function redraw() {
-    const term = query.value.trim().toLowerCase();
-    for (const [key, b] of buttons) b.setAttribute('aria-pressed', String(!term && group === key));
-    const show = library.filter((item) =>
-      term
-        ? (item.label + ' ' + item.group + ' ' + item.id).toLowerCase().includes(term)
-        : item.group === group,
-    );
+    stopPreviews();
     error.hidden = true;
-    tiles.replaceChildren(
-      ...show.map((item) => {
-        const b = button(
-          '',
-          () => {
-            try {
-              add(item);
-              chosen = true;
-              box.close();
-            } catch (e) {
-              error.textContent = e.message;
-              error.hidden = false;
-            }
-          },
-          { 'aria-label': item.label },
+    const words = fold(search.value).trim().split(/\s+/).filter(Boolean),
+      custom = customEntries(),
+      all = [...library, ...custom];
+    const byId = new Map(all.map((item) => [item.id, item]));
+    const recentSetting = new Map(collection.recent.map((r) => [r.id, r]));
+    const favorites = new Map(collection.favorites.map((r) => [r.id, r]));
+    const settings = group === 'Recent' ? recentSetting : group === 'Saved' ? favorites : new Map();
+    let show;
+    if (words.length) {
+      show = all
+        .filter((item) => {
+          const text = fold(item.label + ' ' + item.id + ' ' + item.group + ' ' + item.keywords);
+          return words.every((w) => text.includes(w));
+        })
+        .sort(
+          (a, b) => Number(fold(b.label).startsWith(words[0])) - Number(fold(a.label).startsWith(words[0])),
         );
-        b.append(thumbnail(item), el('span', {}, item.label));
-        return b;
+    } else if (group === 'Saved')
+      show = [...custom, ...collection.favorites.map((r) => byId.get(r.id)).filter(Boolean)];
+    else if (group === 'Recent') show = collection.recent.map((r) => byId.get(r.id)).filter(Boolean);
+    else show = library.filter((item) => item.group === group);
+    for (const [k, b] of navButtons) b.setAttribute('aria-pressed', String(!words.length && k === group));
+    mobileGroup.value = words.length ? '' : group;
+    tiles.replaceChildren();
+    tiles.scrollTop = 0;
+    updateCount(show.length);
+    if (!show.length) {
+      const msg = words.length
+        ? 'No matching objects.'
+        : group === 'Saved'
+          ? 'Save a selection, or favorite an object in its preset options.'
+          : 'Objects you add will appear here.';
+      tiles.append(el('p', { class: 's3-preset-empty' }, msg));
+      return;
+    }
+    const jobs = new Map();
+    const rows = show.map((item) => {
+      const config = (!words.length && settings.get(item.id)) || {};
+      const settingsValue = config.settings ?? {},
+        ink = config.ink ?? '';
+      const entry = { id: item.id, settings: settingsValue, ink };
+      const glyph = el('span', { class: 's3-preset-glyph' });
+      if (item.custom || Object.keys(settingsValue).length || ink) {
+        const variation = configured(item, settingsValue, ink);
+        const key = item.id + JSON.stringify([settingsValue, ink]);
+        jobs.set(glyph, { item: { ...variation, id: key }, node: glyph });
+      } else glyph.append(thumbnail(item));
+      const primary = button(
+        '',
+        guarded(() => closePicked(entry, configured(item, settingsValue, ink))),
+        { 'aria-label': item.label, class: 's3-preset-tile' },
+      );
+      primary.append(glyph, el('span', { class: 's3-preset-name' }, item.label));
+      const label = item.label + ' options';
+      const options = button('', () => showDetail(item, entry), {
+        class: 's3-preset-options',
+        'data-options': item.id,
+        'aria-label': label,
+        title: label,
+      });
+      options.append(icon(favorites.has(item.id) ? 'star' : 'options'));
+      if (favorites.has(item.id)) options.classList.add('is-favorite');
+      return el('div', { class: 's3-preset-card' }, primary, options);
+    });
+    tiles.append(...rows);
+    if (jobs.size) {
+      if (typeof IntersectionObserver === 'function') {
+        observer = new IntersectionObserver(
+          (entries) => {
+            for (const hit of entries)
+              if (hit.isIntersecting) {
+                customJobs.push(jobs.get(hit.target));
+                observer?.unobserve(hit.target);
+              }
+            requestThumbnail();
+          },
+          { root: tiles },
+        );
+        for (const glyph of jobs.keys()) observer.observe(glyph);
+      } else {
+        customJobs = [...jobs.values()];
+        requestThumbnail();
+      }
+    }
+  }
+  function showDetail(item, entry) {
+    detailReturn = item.id;
+    setMode(true);
+    choice = item;
+    const settings = { ...item.defaults, ...entry.settings };
+    let favoriteButton;
+    const saved = collection.favorites.find((r) => r.id === item.id);
+    const favoriteMatches = () =>
+      saved &&
+      (saved.ink ?? '') === ink &&
+      Object.keys(item.defaults).every((k) => settings[k] === (saved.settings?.[k] ?? item.defaults[k]));
+    let ink = entry.ink ?? '',
+      valid = true;
+    const preview = el('div', { class: 's3-preset-large' });
+    const back = button('Back', goBack, { class: 's3-preset-back' });
+    const title = el('h3', {}, item.label),
+      controls = el('div', { class: 's3-preset-parameters' });
+    const addButton = button(
+      'Add to scene',
+      guarded(() => {
+        draw();
+        if (!valid) return;
+        closePicked({ id: item.id, settings: changed(), ink }, configured(item, settings, ink));
       }),
+      { class: 'primary' },
     );
-    if (!show.length) tiles.append(el('p', {}, 'No matching objects.'));
+    function changed() {
+      return Object.fromEntries(Object.entries(settings).filter(([k, v]) => v !== item.defaults[k]));
+    }
+    function validFields() {
+      return [...controls.querySelectorAll('input')].every((n) => n.checkValidity());
+    }
+    function draw() {
+      if (closed || choice !== item) return;
+      valid = validFields();
+      if (favoriteButton)
+        favoriteButton.textContent = saved
+          ? favoriteMatches()
+            ? 'Remove favorite'
+            : 'Update favorite'
+          : 'Save favorite';
+      addButton.disabled = !valid;
+      if (!valid) return;
+      try {
+        const creator = configured(item, settings, ink);
+        preview.replaceChildren(
+          thumbnail(item, thumbnailArt(item, item.construction ? undefined : creator.create())),
+        );
+        error.hidden = true;
+      } catch (e) {
+        valid = false;
+        addButton.disabled = true;
+        fail(e);
+      }
+    }
+    function schedule() {
+      addButton.disabled = !validFields();
+      if (!previewFrame)
+        previewFrame = requestAnimationFrame(() => {
+          previewFrame = 0;
+          draw();
+        });
+    }
+    for (const p of item.params) {
+      if (p.type === 'checkbox') {
+        const control = el('input', { type: 'checkbox', checked: settings[p.key], 'aria-label': p.label });
+        control.onchange = () => {
+          settings[p.key] = control.checked;
+          schedule();
+        };
+        controls.append(el('label', { class: 's3-presets-check' }, control, p.label));
+      } else {
+        const control = el('input', {
+          type: 'number',
+          value: settings[p.key],
+          required: true,
+          min: p.min,
+          max: p.max,
+          step: p.step === 1 ? 1 : 'any',
+          'aria-label': p.label,
+        });
+        control.oninput = () => {
+          settings[p.key] = control.valueAsNumber;
+          schedule();
+        };
+        controls.append(field(p.label, control));
+      }
+    }
+    const useInk = el('input', { type: 'checkbox', checked: !!ink, 'aria-label': 'Use one ink' });
+    const color = el('input', {
+      type: 'color',
+      value: ink || '#236a70',
+      disabled: !ink,
+      'aria-label': 'Preset ink',
+    });
+    const updateInk = () => {
+      ink = useInk.checked ? color.value : '';
+      color.disabled = !useInk.checked;
+      schedule();
+    };
+    useInk.onchange = updateInk;
+    color.oninput = updateInk;
+    controls.append(
+      el(
+        'div',
+        { class: 's3-preset-ink' },
+        el('label', { class: 's3-presets-check' }, useInk, 'Use one ink'),
+        color,
+      ),
+    );
+    const actions = el('div', { class: 's3-preset-actions' }, addButton);
+    if (!item.custom) {
+      favoriteButton = button(
+        'Save favorite',
+        guarded(() => {
+          const remove = favoriteMatches();
+          if (!remove) {
+            draw();
+            if (!valid) return;
+          }
+          collection = changeCollection((s) => {
+            s.favorites = s.favorites.filter((r) => r.id !== item.id);
+            if (!remove) s.favorites.push({ id: item.id, settings: changed(), ink });
+          });
+          goBack();
+        }),
+      );
+      actions.append(favoriteButton);
+    } else {
+      const remove = button('Delete preset', () => {
+        const cancel = button('Keep preset', () => {
+          actions.replaceChildren(addButton, remove);
+          remove.focus();
+        });
+        const confirm = button(
+          'Delete saved preset',
+          guarded(() => {
+            collection = changeCollection((s) => {
+              s.custom = s.custom.filter((r) => r.id !== item.id);
+              s.recent = s.recent.filter((r) => r.id !== item.id);
+            });
+            goBack();
+          }),
+        );
+        actions.replaceChildren(cancel, confirm);
+        cancel.focus();
+      });
+      actions.append(remove);
+    }
+    detail.replaceChildren(
+      el('div', { class: 's3-preset-heading' }, back, title),
+      el('div', { class: 's3-preset-settings' }, preview, controls),
+      actions,
+    );
+    draw();
+    back.focus();
+  }
+  function saveSelection() {
+    const snapshot = selectionSnapshot(objects, selectedIds);
+    setMode(true);
+    detailReturn = null;
+    const name = el('input', {
+      value: selectedIds.length === 1 ? objects.find((o) => o.id === selectedIds[0])?.name : '',
+      maxlength: 80,
+      placeholder: 'Preset name',
+      'aria-label': 'Preset name',
+    });
+    const save = button(
+      'Save preset',
+      guarded(() => {
+        const record = customPreset(name.value, snapshot);
+        collection = changeCollection((s) => {
+          if (s.custom.some((r) => fold(r.label) === fold(record.label)))
+            throw new Error('Choose a different name for this preset.');
+          s.custom.push(record);
+        });
+        group = 'Saved';
+        search.value = '';
+        goBack();
+      }),
+      { class: 'primary' },
+    );
+    name.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        save.click();
+      }
+    };
+    const extra = snapshot.length - selectedIds.length;
+    const summary =
+      snapshot.length +
+      ' ' +
+      (snapshot.length === 1 ? 'object' : 'objects') +
+      (extra ? ' including ' + extra + ' linked ' + (extra === 1 ? 'input' : 'inputs') : '');
+    const preview = el('div', { class: 's3-preset-large' }, thumbnail({}, thumbnailArt({}, snapshot)));
+    detail.replaceChildren(
+      el('div', { class: 's3-preset-heading' }, button('Back', goBack), el('h3', {}, 'Save selection')),
+      el(
+        'div',
+        { class: 's3-preset-settings' },
+        preview,
+        el('div', { class: 's3-preset-parameters' }, field('Name', name), el('p', {}, summary)),
+      ),
+      el('div', { class: 's3-preset-actions' }, save),
+    );
+    name.focus();
+    name.select();
+  }
+  function selectGroup(name) {
+    group = previousGroup = name;
+    search.value = '';
+    redraw();
+  }
+  mobileGroup.onchange = () => selectGroup(mobileGroup.value);
+  for (const name of groups) {
+    const b = button(name, () => selectGroup(name));
+    if (name === 'Saved' || name === 'Recent') {
+      b.classList.add('s3-collection');
+      b.prepend(icon(name === 'Saved' ? 'star' : 'clock'));
+    }
+    navButtons.set(name, b);
+    nav.append(b);
   }
   const importData = button('Import XYZ data…', async () => {
     try {
       const { openXYZData } = await import('./scene3d-data.mjs');
       if (!box.open) return;
       openXYZData({
-        onAdd: (objects) => {
-          add({ id: 'data', label: 'XYZ data', create: () => objects });
+        onAdd: (items) => {
+          add({ id: 'data', label: 'XYZ data', create: () => items });
           chosen = true;
           box.close();
         },
       });
     } catch (e) {
-      error.textContent = e.message;
-      error.hidden = false;
+      fail(e);
     }
   });
-  query.oninput = redraw;
-  body.append(query, categories, tiles, el('div', { class: 's3-library-foot' }, importData), error);
-  redraw();
-  query.focus();
+  const footer = el(
+    'div',
+    { class: 's3-library-foot' },
+    importData,
+    selectedIds.length ? button('Save selection…', guarded(saveSelection)) : undefined,
+    count,
+  );
+  search.oninput = redraw;
+  search.onkeydown = (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      tiles.querySelector('.s3-preset-tile')?.focus();
+    }
+    if (e.key === 'Enter' && tiles.querySelectorAll('.s3-preset-tile').length === 1) {
+      e.preventDefault();
+      tiles.querySelector('.s3-preset-tile').click();
+    }
+  };
+  tiles.onkeydown = (e) => {
+    if (!e.target.matches('.s3-preset-tile')) return;
+    const all = [...tiles.querySelectorAll('.s3-preset-tile')],
+      i = all.indexOf(e.target);
+    const perRow = Math.max(
+      1,
+      all.filter((b) => Math.abs(b.getBoundingClientRect().top - all[0].getBoundingClientRect().top) < 1)
+        .length,
+    );
+    const next = {
+      ArrowRight: i + 1,
+      ArrowLeft: i - 1,
+      ArrowUp: i - perRow,
+      ArrowDown: i + perRow,
+      Home: 0,
+      End: all.length - 1,
+    }[e.key];
+    if (next !== undefined) {
+      e.preventDefault();
+      all[Math.max(0, Math.min(next, all.length - 1))]?.focus();
+    }
+  };
+  box.addEventListener('cancel', (e) => {
+    if (!detail.hidden) {
+      e.preventDefault();
+      goBack();
+    } else if (search.value) {
+      e.preventDefault();
+      search.value = '';
+      redraw();
+      search.focus();
+    }
+  });
   box.addEventListener(
     'close',
     () => {
+      closed = true;
+      stopPreviews();
       if (!chosen) trigger?.focus();
     },
     { once: true },
   );
+  body.append(filters, grid, detail, footer, error);
+  redraw();
+  search.focus();
   return box;
 }

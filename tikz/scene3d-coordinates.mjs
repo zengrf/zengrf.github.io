@@ -92,3 +92,11 @@ export function unproject3D(scene, point, plane = 'xy', offset = 0) {
   out[k] = offset;
   return out;
 }
+
+// World projection units to printed centimetres. Explicit widths act on
+// geometry; TeX line weights and type sizes keep their physical dimensions.
+export function scenePrintScale(scene, bounds) {
+  const width = Math.max(0.001, bounds.right - bounds.left);
+  if (scene.printWidth != null) return scene.printWidth / width;
+  return scene.camera ? 1 : Math.min(1, 8 / Math.max(1, width, bounds.top - bounds.bottom));
+}

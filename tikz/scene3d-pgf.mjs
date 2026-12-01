@@ -1,3 +1,4 @@
+import { scenePrintScale } from './scene3d-coordinates.mjs';
 import { sceneGeometry, validateScene } from './scene3d-model.mjs';
 import { pathStyle, nativeColor, sceneMathLabel, sceneTriple } from './scene3d-tex.mjs';
 import { readSceneMetadata, writeSceneMetadata } from './scene3d-metadata.mjs';
@@ -11,8 +12,7 @@ const number = (v) => String(Number(v.toFixed(6)));
 export function scenePGFPicture(input) {
   const scene = validateScene(input);
   const { paths, marks, paint, basis, bounds } = sceneGeometry(scene);
-  const span = Math.max(bounds.right - bounds.left, bounds.top - bounds.bottom, 1);
-  const scale = scene.camera ? 1 : Math.min(1, 8 / span);
+  const scale = scenePrintScale(scene, bounds);
   const axes = ['x', 'y', 'z'];
   const limits = axes.map(() => [Infinity, -Infinity]);
   function include(point) {

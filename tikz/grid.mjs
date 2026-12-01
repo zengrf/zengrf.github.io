@@ -46,6 +46,7 @@ const tiles = {
     ],
   },
 };
+export const gridTile = (shape) => tiles[shape];
 export const gridShapes = { square: 'Square', triangle: 'Triangular', hexagon: 'Hexagonal', dots: 'Dots' };
 export const gridLimits = { spacingMm: [0.25, 100], weightPx: [0.25, 4], opacity: [5, 100] };
 export const defaultGrid = Object.freeze({

@@ -1,3 +1,4 @@
+import { scenePrintScale } from './scene3d-coordinates.mjs';
 import { sceneDefaults, objectDefaults, validateScene, sceneGeometry } from './scene3d-model.mjs';
 import { expandMathShorthands } from './math-shorthand.mjs';
 import { readSceneMetadata, writeSceneMetadata } from './scene3d-metadata.mjs';
@@ -48,8 +49,8 @@ function pathStyle(p) {
 export function sceneTeX(input) {
   const model = validateScene(input);
   const { paths, marks, paint = [...paths, ...marks], basis, bounds } = sceneGeometry(model);
-  const span = Math.max(bounds.right - bounds.left, bounds.top - bounds.bottom);
-  const scale = model.camera?.basis ? 1 : Math.min(1, 8 / Math.max(1, span));
+  const scale = scenePrintScale(model, bounds);
+  const pageCoord = ([x, y]) => '(' + number(scale * x) + 'cm,' + number(scale * y) + 'cm)';
   const options = basis.map(
     ([x, y], i) => 'xyz'[i] + '={(' + number(scale * x) + 'cm,' + number(scale * y) + 'cm)}',
   );
@@ -60,7 +61,7 @@ export function sceneTeX(input) {
   for (const item of paint) {
     if (item.kind === 'point' || item.kind === 'label') {
       const color = nativeColor(item.ink),
-        pos = triple(item.xyz);
+        pos = item.page ? pageCoord([item.x, item.y]) : triple(item.xyz);
       const opacity = item.opacity != null && item.opacity < 1 ? ',opacity=' + number(item.opacity) : '';
       if (item.kind === 'point') {
         lines.push(
@@ -87,7 +88,11 @@ export function sceneTeX(input) {
       '\\path[' +
         styles.get(style) +
         '] ' +
-        item.xyz.map((p, i) => (i ? (i % 24 === 0 ? '\n  -- ' : ' -- ') : '') + triple(p)).join('') +
+        (item.page ? item.points : item.xyz)
+          .map(
+            (p, i) => (i ? (i % 24 === 0 ? '\n  -- ' : ' -- ') : '') + (item.page ? pageCoord(p) : triple(p)),
+          )
+          .join('') +
         (item.closed ? ' -- cycle' : '') +
         ';',
     );

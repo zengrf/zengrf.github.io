@@ -1,4 +1,4 @@
-import { button, el, modal } from './dom.mjs';
+import { button, el, field, modal } from './dom.mjs';
 import {
   sceneDefaults,
   objectDefaults,
@@ -10,11 +10,21 @@ import {
   worldPoint,
   localPoint,
 } from './scene3d-model.mjs';
-import { sceneCamera, objectTransform, cross3 } from './scene3d-coordinates.mjs';
+import { sceneCamera, objectTransform, cross3, scenePrintScale } from './scene3d-coordinates.mjs';
 import { surfacePresets } from './surface-model.mjs';
 import { removeSceneObject, constructionTools } from './scene3d-constructions.mjs';
 import { obliqueSection, torusKnot, frenetFrame } from './scene3d-examples.mjs';
-import { objectInspector } from './scene3d-inspector.mjs';
+import { views, toolGlyph, viewportNavigation } from './scene3d-navigation.mjs';
+import {
+  guideDefaults,
+  scenePreferences,
+  saveScenePreferences,
+  planeGridLayer,
+  nearestPlaneVertex,
+} from './scene3d-guides.mjs';
+import { gridShapes } from './grid.mjs';
+import { sceneAppearance } from './scene3d-appearance.mjs';
+import { objectInspector, selectionInspector } from './scene3d-inspector.mjs';
 import { chooseSceneObject } from './scene3d-library.mjs';
 import { attachViewportGestures, isMacPlatform } from './viewport-gestures.mjs';
 import { openViewportMenu } from './viewport-menu.mjs';
@@ -32,7 +42,6 @@ const axes = ['x', 'y', 'z'];
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const constructed = new Set(constructionTools.map((o) => o.kind));
 const drawing = { point: 1, label: 1, segment: 2, vector: 2, circle: 2, plane: 3, polygon: 0, polyline: 0 };
-const views = { Isometric: [-45, 35.264], Top: [-90, 90], Front: [-90, 0], Right: [0, 0] };
 let serial = 0;
 function svg(tag, attrs = {}, ...children) {
   const n = document.createElementNS(ns, tag);
@@ -88,7 +97,7 @@ function dimensions(o) {
   return [];
 }
 function handlePoints(o) {
-  if (!o || constructed.has(o.kind)) return [];
+  if (!o || o.kind === 'inset' || constructed.has(o.kind)) return [];
   if (o.at) return [['at', o.at]];
   if (o.a && o.b && Array.isArray(o.a))
     return [
@@ -114,16 +123,18 @@ export function mountSceneWorkspace(
     placing = null,
     vertices = [],
     hover = null;
-  let constructionPlane = 'xy',
+  const prefs = scenePreferences();
+  let constructionPlane = prefs.plane,
     height = 0,
-    spacing = 0.5,
-    snap = true,
-    grid = false,
+    spacing = prefs.spacing,
+    snap = prefs.snap,
+    grid = prefs.grid,
     space = false,
     drag = null,
     pinch = null,
     twist = null,
     picker = null;
+  let skipDrawGrid = false;
   let view = null,
     tab = 'properties',
     activeVertex = 0;
@@ -168,6 +179,7 @@ export function mountSceneWorkspace(
     return markerIds.get(ink);
   }
   board.append(defs, guide, art, overlay);
+  const gridLayer = planeGridLayer(defs, guide, uid + '-grid');
   const error = el('div', { class: 's3-errorbox', hidden: true, role: 'alert' }),
     errorLabel = el('span');
   const stage = el('div', { class: 's3-stage' }, board);
@@ -243,18 +255,19 @@ export function mountSceneWorkspace(
     if (finish) commit(structure);
     else schedule();
   }
-  function refresh() {
+  function refresh(rebuildGeometry = true) {
     selected = new Set([...selected].filter((id) => model.objects.some((o) => o.id === id)));
     controls();
     inspector();
-    schedule();
+    if (rebuildGeometry || !geom) schedule();
+    else drawOverlay();
   }
   function select(ids, properties = true) {
     if (!ready()) return false;
     selected = new Set(ids);
     activeVertex = 0;
     if (properties && ids.length) tab = 'properties';
-    refresh();
+    refresh(false);
     return true;
   }
   function update(next) {
@@ -294,6 +307,8 @@ export function mountSceneWorkspace(
       }));
     const map = new Map(originals.map((o, i) => [o.id, copies[i].id]));
     for (const o of copies) {
+      if (o.kind === 'inset')
+        for (const item of o.items) if (map.has(item.sourceId)) item.sourceId = map.get(item.sourceId);
       if (o.refs) {
         for (const key of Object.keys(o.refs)) o.refs[key] = map.get(o.refs[key]) || o.refs[key];
       } else o.origin = add(o.origin, [spacing, spacing, 0]);
@@ -328,29 +343,33 @@ export function mountSceneWorkspace(
   }
   function choose() {
     if (!ready()) return;
-    picker = chooseSceneObject((item) => {
-      if (dead) return;
-      const items = item.create(model.objects, first()?.id);
-      const newNames = new Set(model.objects.map((o) => o.name));
-      for (const o of items) {
-        let n = 2;
-        const base = o.name;
-        while (newNames.has(o.name)) o.name = base + ' ' + n++;
-        newNames.add(o.name);
-      }
-      const next = validateScene({ ...model, objects: [...model.objects, ...items] });
-      model = next;
-      selected = new Set(items.map((o) => o.id));
-      tab = 'properties';
-      if (!commit()) throw new Error(errorLabel.textContent);
-      mode = 'select';
-      placing = null;
-      vertices = [];
-      hover = null;
-      refresh();
-      viewAction('fit');
-      report('');
-    }, addButton);
+    picker = chooseSceneObject(
+      (item) => {
+        if (dead) return;
+        const items = item.create(model.objects, first()?.id);
+        const newNames = new Set(model.objects.map((o) => o.name));
+        for (const o of items) {
+          let n = 2;
+          const base = o.name;
+          while (newNames.has(o.name)) o.name = base + ' ' + n++;
+          newNames.add(o.name);
+        }
+        const next = validateScene({ ...model, objects: [...model.objects, ...items] });
+        model = next;
+        selected = new Set(items.map((o) => o.id));
+        tab = 'properties';
+        if (!commit()) throw new Error(errorLabel.textContent);
+        mode = 'select';
+        placing = null;
+        vertices = [];
+        hover = null;
+        refresh();
+        viewAction('fit');
+        report('');
+      },
+      addButton,
+      { objects: model.objects, selectedIds: [...selected] },
+    );
     picker.addEventListener(
       'close',
       () => {
@@ -363,9 +382,9 @@ export function mountSceneWorkspace(
   function startDraw(kind) {
     if (!ready()) return;
     placing = kind;
+    skipDrawGrid = false;
     vertices = [];
     hover = null;
-    grid = true;
     mode = 'draw';
     controls();
     schedule();
@@ -434,10 +453,7 @@ export function mountSceneWorkspace(
   }
   function tool(label, next, icon) {
     const b = button('', () => setMode(next), { title: label, 'aria-label': label });
-    b.append(
-      svg('svg', { class: 'icon', 'aria-hidden': 'true' }, svg('use', { href: '#i-' + icon })),
-      el('span', {}, label),
-    );
+    b.append(toolGlyph(icon), el('span', {}, label));
     modeButtons.set(next, b);
     return b;
   }
@@ -449,36 +465,41 @@ export function mountSceneWorkspace(
       drawList.value = '';
     },
   );
+  function setView(name) {
+    if (!views[name] || !ready()) return;
+    [model.azimuth, model.elevation] = views[name];
+    if (model.camera)
+      model.camera = {
+        azimuth: model.azimuth,
+        elevation: model.elevation,
+        basis: sceneCamera({ ...model, camera: null }).basis,
+      };
+    if (views[name][2]) constructionPlane = views[name][2];
+    commit();
+    viewAction('fit');
+    focus();
+  }
   const viewList = choice(
     'Camera view',
-    [['', 'View…'], ...Object.keys(views).map((v) => [v, v])],
+    [['', 'View…'], ...['Isometric', 'Top', 'Front', 'Right', 'Bottom', 'Back', 'Left'].map((v) => [v, v])],
     (name) => {
-      if (!views[name] || !ready()) return;
-      [model.azimuth, model.elevation] = views[name];
-      if (model.camera)
-        model.camera = {
-          azimuth: model.azimuth,
-          elevation: model.elevation,
-          basis: sceneCamera({ ...model, camera: null }).basis,
-        };
-      if (name !== 'Isometric') constructionPlane = { Top: 'xy', Front: 'xz', Right: 'yz' }[name];
-      commit();
-      viewAction('fit');
+      setView(name);
       viewList.value = '';
-      focus();
     },
   );
+  const navigation = viewportNavigation(setView, viewAction);
+  stage.append(navigation.node);
   const topTools = el(
     'div',
     { class: 's3-tools' },
     tool('Select', 'select', 'select'),
-    tool('Orbit', 'orbit', 'preview'),
+    tool('Orbit', 'orbit', 'orbit'),
     tool('Pan', 'pan', 'pan'),
   );
   bar.append(addButton, drawList, topTools, el('span', { class: 's3-spacer' }), viewList);
   if (!embedding) {
     bar.append(
-      button('Source', () => onSource?.()),
+      button('Source', () => onSource?.(), { class: 's3-source' }),
       button('Done', () => {
         if (commit(false)) onClose?.();
       }),
@@ -490,22 +511,61 @@ export function mountSceneWorkspace(
     (v) => {
       constructionPlane = v;
       grid = true;
+      prefs.grid = true;
+      prefs.plane = v;
+      saveScenePreferences(prefs);
       controls();
-      schedule();
+      drawGrid();
     },
   );
   const snaps = button('Snap', () => {
       snap = !snap;
+      if (snap && !prefs.snapObjects && !prefs.snapGrid) {
+        prefs.snapObjects = true;
+        prefs.snapGrid = true;
+        if (tab === 'scene') inspector();
+      }
+      prefs.snap = snap;
+      saveScenePreferences(prefs);
       controls();
     }),
     grids = button('Grid', () => {
-      grid = !grid;
+      grid = !(grid || (placing && !skipDrawGrid));
+      skipDrawGrid = !grid;
+      prefs.grid = grid;
+      saveScenePreferences(prefs);
       controls();
-      schedule();
+      drawGrid();
     });
   const finishButton = button('Finish', makeDrawing);
   const cancelButton = button('Cancel', stopDraw);
-  foot.append(planeSelect, grids, snaps, message, finishButton, cancelButton, readout);
+  const drafting = button(
+    '',
+    () => {
+      if (!ready()) return;
+      prefs.collapsed = false;
+      sizePanel();
+      tab = 'scene';
+      inspector();
+      const details = panel.querySelector('.s3-drafting');
+      details.open = true;
+      details.querySelector('select').focus();
+    },
+    { class: 's3-config', title: 'Configure grid and snapping', 'aria-label': 'Configure grid and snapping' },
+  );
+  drafting.append(toolGlyph('inspector'));
+  grids.prepend(toolGlyph('grid'));
+  snaps.prepend(toolGlyph('snap'));
+  foot.append(
+    el('label', { class: 's3-plane-label' }, el('span', {}, 'Plane'), planeSelect),
+    grids,
+    snaps,
+    drafting,
+    message,
+    finishButton,
+    cancelButton,
+    readout,
+  );
   for (const [key, label] of [
     ['objects', 'Objects'],
     ['properties', 'Properties'],
@@ -519,13 +579,101 @@ export function mountSceneWorkspace(
     tabsByKey.set(key, b);
     tabs.append(b);
   }
-  root.append(bar, el('div', { class: 's3-body' }, stage, side), foot);
+  const body = el('div', { class: 's3-body' }, stage, side);
+  const collapse = button(
+    '',
+    () => {
+      if (!ready()) return;
+      prefs.collapsed = !prefs.collapsed;
+      sizePanel();
+      saveScenePreferences(prefs);
+    },
+    { class: 's3-collapse', title: 'Toggle inspector', 'aria-label': 'Toggle inspector' },
+  );
+  collapse.append(toolGlyph('panel'));
+  bar.insertBefore(collapse, viewList);
+  navigation.node.insertBefore(viewList, navigation.node.lastElementChild);
+  const separator = el('div', {
+    class: 's3-resize',
+    role: 'separator',
+    tabindex: 0,
+    'aria-label': 'Resize inspector',
+  });
+  side.prepend(separator);
+  const small = matchMedia('(max-width:650px)');
+  function sizePanel() {
+    root.dataset.collapsed = String(prefs.collapsed);
+    root.style.setProperty('--s3-side-width', prefs.width + 'px');
+    root.style.setProperty('--s3-side-height', prefs.mobileHeight + '%');
+    collapse.setAttribute('aria-expanded', String(!prefs.collapsed));
+    collapse.setAttribute('aria-pressed', String(!prefs.collapsed));
+    const range = small.matches ? [25, 65] : [195, 480];
+    separator.setAttribute('aria-orientation', small.matches ? 'horizontal' : 'vertical');
+    separator.setAttribute('aria-valuemin', range[0]);
+    separator.setAttribute('aria-valuemax', range[1]);
+    separator.setAttribute('aria-valuenow', small.matches ? prefs.mobileHeight : prefs.width);
+    separator.setAttribute(
+      'aria-valuetext',
+      small.matches ? prefs.mobileHeight + ' percent' : prefs.width + ' pixels',
+    );
+  }
+  let resizeOrigin;
+  separator.onpointerdown = (e) => {
+    if (e.button || resizeOrigin) return;
+    resizeOrigin = {
+      x: e.clientX,
+      y: e.clientY,
+      width: prefs.width,
+      height: prefs.mobileHeight,
+      id: e.pointerId,
+    };
+    separator.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  };
+  separator.onpointermove = (e) => {
+    if (e.pointerId !== resizeOrigin?.id) return;
+    if (small.matches)
+      prefs.mobileHeight = clamp(
+        Math.round(resizeOrigin.height + (100 * (resizeOrigin.y - e.clientY)) / body.clientHeight),
+        25,
+        65,
+      );
+    else prefs.width = clamp(Math.round(resizeOrigin.width + resizeOrigin.x - e.clientX), 195, 480);
+    sizePanel();
+  };
+  separator.onpointercancel = () => {
+    if (resizeOrigin) {
+      prefs.width = resizeOrigin.width;
+      prefs.mobileHeight = resizeOrigin.height;
+      sizePanel();
+      resizeOrigin = null;
+    }
+  };
+  separator.onlostpointercapture = () => {
+    if (resizeOrigin) {
+      saveScenePreferences(prefs);
+      resizeOrigin = null;
+    }
+  };
+  separator.onkeydown = (e) => {
+    const dir = small.matches ? { ArrowUp: 1, ArrowDown: -1 } : { ArrowLeft: 1, ArrowRight: -1 };
+    if (!(e.key in dir)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (small.matches) prefs.mobileHeight = clamp(prefs.mobileHeight + dir[e.key] * 3, 25, 65);
+    else prefs.width = clamp(prefs.width + dir[e.key] * 16, 195, 480);
+    sizePanel();
+    saveScenePreferences(prefs);
+  };
+  small.addEventListener('change', sizePanel);
+  sizePanel();
+  root.append(bar, body, foot);
   host.replaceChildren(root);
   function controls() {
     planeSelect.value = constructionPlane;
     for (const [k, b] of modeButtons) b.setAttribute('aria-pressed', String(k === mode));
     board.dataset.mode = mode;
-    grids.setAttribute('aria-pressed', String(grid));
+    grids.setAttribute('aria-pressed', String(!!(grid || (placing && !skipDrawGrid))));
     snaps.setAttribute('aria-pressed', String(snap));
     cancelButton.hidden = !placing;
     finishButton.hidden = !placing || drawing[placing] !== 0;
@@ -537,6 +685,94 @@ export function mountSceneWorkspace(
       if (Number.isFinite(n.valueAsNumber) && n.reportValidity()) fn(n.valueAsNumber);
     };
     return el('label', { class: 'field' }, el('span', {}, title), n);
+  }
+  function draftingSettings() {
+    const group = el('details', { class: 's3-drafting' }, el('summary', {}, 'Drafting grid and snap'));
+    const update = (key, value, show = false) => {
+      prefs[key] = value;
+      if (show) {
+        grid = true;
+        prefs.grid = true;
+      }
+      spacing = prefs.spacing;
+      saveScenePreferences(prefs);
+      controls();
+      drawGrid();
+    };
+    const shape = choice('Grid pattern', Object.entries(gridShapes), (v) => update('shape', v, true));
+    shape.value = prefs.shape;
+    const color = el('input', { type: 'color', value: prefs.color, 'aria-label': 'Grid color' });
+    color.oninput = () => {
+      prefs.color = color.value;
+      grid = true;
+      controls();
+      drawGrid();
+    };
+    color.onchange = () => update('color', color.value, true);
+    const checks = el('div', { class: 's3-snap-targets' });
+    for (const [key, label] of [
+      ['snapObjects', 'Snap to geometry'],
+      ['snapGrid', 'Snap to grid'],
+    ]) {
+      const n = el('input', { type: 'checkbox', checked: prefs[key], 'aria-label': label });
+      n.onchange = () => {
+        prefs[key] = n.checked;
+        snap = prefs.snap = prefs.snapObjects || prefs.snapGrid;
+        saveScenePreferences(prefs);
+        controls();
+      };
+      checks.append(el('label', { class: 's3-check' }, n, label));
+    }
+    group.append(
+      el(
+        'div',
+        { class: 's3-pairs' },
+        field('Pattern', shape),
+        field('Color', color),
+        number('Snap spacing', spacing, (v) => update('spacing', v, true), { min: 0.001, max: 1000 }),
+        number(
+          'Plane offset',
+          height,
+          (v) => {
+            height = v;
+            grid = true;
+            controls();
+            drawGrid();
+          },
+          { min: -10000, max: 10000 },
+        ),
+        number('Grid weight (px)', prefs.weight, (v) => update('weight', v, true), { min: 0.25, max: 3 }),
+        number('Grid opacity (%)', prefs.opacity, (v) => update('opacity', v, true), { min: 5, max: 100 }),
+      ),
+      checks,
+      number('Snap radius (px)', prefs.tolerance, (v) => update('tolerance', v), { min: 2, max: 30 }),
+      button('Reset drafting settings', () => {
+        for (const key of [
+          'plane',
+          'grid',
+          'snap',
+          'snapGrid',
+          'snapObjects',
+          'spacing',
+          'shape',
+          'color',
+          'opacity',
+          'weight',
+          'tolerance',
+        ])
+          prefs[key] = guideDefaults[key];
+        constructionPlane = prefs.plane;
+        height = 0;
+        grid = prefs.grid;
+        snap = prefs.snap;
+        spacing = prefs.spacing;
+        saveScenePreferences(prefs);
+        controls();
+        inspector();
+        drawGrid();
+      }),
+    );
+    return group;
   }
   function startPanel() {
     const options = el(
@@ -570,7 +806,23 @@ export function mountSceneWorkspace(
     }
     return options;
   }
+  let panelKey,
+    multiPick = false,
+    objectFilter = '';
   function inspector() {
+    const next = tab + '/' + (tab === 'properties' ? [...selected].join(',') : '');
+    const restore = next === panelKey,
+      scroll = restore ? panel.scrollTop : 0;
+    const opened = restore
+      ? [...panel.querySelectorAll('details[open] > summary')].map((el) => el.textContent)
+      : [];
+    drawPanel();
+    panelKey = next;
+    for (const summary of panel.querySelectorAll('details > summary'))
+      if (opened.includes(summary.textContent)) summary.parentNode.open = true;
+    panel.scrollTop = scroll;
+  }
+  function drawPanel() {
     for (const [k, b] of tabsByKey) b.setAttribute('aria-pressed', String(k === tab));
     panel.replaceChildren();
     if (!model.objects.length && tab !== 'scene') {
@@ -578,11 +830,55 @@ export function mountSceneWorkspace(
       return;
     }
     if (tab === 'objects') {
+      const actions = el('div', { class: 's3-row s3-list-tools' });
+      if (model.objects.length > 1)
+        actions.append(
+          button(
+            'Select multiple',
+            () => {
+              multiPick = !multiPick;
+              inspector();
+            },
+            { 'aria-pressed': String(multiPick) },
+          ),
+        );
+      if (multiPick)
+        actions.append(
+          button('Select all', () =>
+            select(
+              model.objects
+                .filter((o) => o.name.toLowerCase().includes(objectFilter.toLowerCase()))
+                .map((o) => o.id),
+              false,
+            ),
+          ),
+          button('Clear', () => select([], false)),
+        );
+      if (actions.childNodes.length) panel.append(actions);
+      const layers = el('div', { class: 's3-layer-list' });
+      if (model.objects.length > 6) {
+        const search = el('input', {
+          type: 'search',
+          value: objectFilter,
+          'aria-label': 'Find an object',
+          placeholder: 'Find an object…',
+        });
+        search.oninput = () => {
+          objectFilter = search.value;
+          for (const row of layers.children)
+            row.hidden = !row
+              .querySelector('.s3-layer-name')
+              .textContent.toLowerCase()
+              .includes(objectFilter.toLowerCase());
+        };
+        panel.append(search);
+      } else objectFilter = '';
+      panel.append(layers);
       for (const o of [...model.objects].reverse()) {
         const name = button(
           o.name,
           (e) => {
-            const ids = e.shiftKey || e.metaKey ? new Set(selected) : new Set();
+            const ids = multiPick || e.shiftKey || e.metaKey || e.ctrlKey ? new Set(selected) : new Set();
             if (ids.has(o.id)) ids.delete(o.id);
             else ids.add(o.id);
             select([...ids], false);
@@ -601,7 +897,14 @@ export function mountSceneWorkspace(
             title: (o.visible ? 'Hide ' : 'Show ') + o.name,
           },
         );
-        panel.append(el('div', { class: 's3-layer' }, name, visible));
+        layers.append(
+          el(
+            'div',
+            { class: 's3-layer', hidden: !o.name.toLowerCase().includes(objectFilter.toLowerCase()) },
+            name,
+            visible,
+          ),
+        );
       }
       if (selected.size)
         panel.append(
@@ -615,6 +918,22 @@ export function mountSceneWorkspace(
           ),
         );
     } else if (tab === 'properties') {
+      const switcher = choice(
+        'Edit scene object',
+        [
+          ...(selected.size !== 1
+            ? [['', selected.size ? selected.size + ' objects selected' : 'Choose an object…']]
+            : []),
+          ...model.objects.map((o) => [o.id, o.name + (o.visible ? '' : ' · hidden')]),
+        ],
+        (id) => {
+          if (id && !select([id])) switcher.value = selected.size === 1 ? first().id : '';
+        },
+      );
+      switcher.value = selected.size === 1 ? first().id : '';
+      const swatch = el('span', { class: 's3-object-swatch', 'aria-hidden': 'true' });
+      swatch.style.background = selected.size === 1 ? first().color : 'transparent';
+      panel.append(el('div', { class: 's3-selection-switch' }, swatch, switcher));
       if (!selected.size) {
         panel.append(
           el('p', { class: 's3-note' }, 'Select an object to edit.'),
@@ -624,8 +943,19 @@ export function mountSceneWorkspace(
       }
       if (selected.size > 1) {
         panel.append(
-          el('h3', {}, selected.size + ' objects'),
-          el('div', { class: 's3-row' }, button('Duplicate', duplicate), button('Delete', remove)),
+          selectionInspector(objects(), (apply) => {
+            if (!ready()) return false;
+            const next = clone(saved);
+            for (const o of next.objects) if (selected.has(o.id)) apply(o);
+            return setModel(next);
+          }),
+          el(
+            'div',
+            { class: 's3-row' },
+            button('Fit selection', () => viewAction('fit-selection')),
+            button('Duplicate', duplicate),
+            button('Delete', remove),
+          ),
         );
         return;
       }
@@ -633,7 +963,6 @@ export function mountSceneWorkspace(
         name = el('input', { type: 'text', value: o.name, 'aria-label': 'Object name', class: 's3-name' });
       name.onchange = () => updateObject((item) => (item.name = name.value), true, true);
       panel.append(
-        name,
         objectInspector(o, model.objects, updateObject, {
           activeVertex,
           onVertex: (i) => {
@@ -641,7 +970,19 @@ export function mountSceneWorkspace(
             drawOverlay();
           },
         }),
-        el('div', { class: 's3-row' }, button('Duplicate', duplicate), button('Delete', remove)),
+        el(
+          'details',
+          { class: 's3-object-actions' },
+          el('summary', {}, 'Object'),
+          field('Name', name),
+          el(
+            'div',
+            { class: 's3-row' },
+            button('Fit selection', () => viewAction('fit-selection')),
+            button('Duplicate', duplicate),
+            button('Delete', remove),
+          ),
+        ),
       );
     } else {
       const axesToggle = el('input', {
@@ -691,26 +1032,11 @@ export function mountSceneWorkspace(
         ...(model.camera
           ? []
           : [el('label', { class: 's3-check' }, depth, 'Dash edges behind other objects')]),
-        el('h3', {}, 'Work plane'),
-        el(
-          'div',
-          { class: 's3-pairs' },
-          number('Plane offset', height, (v) => {
-            height = v;
-            grid = true;
-            controls();
-            schedule();
-          }),
-          number(
-            'Snap spacing',
-            spacing,
-            (v) => {
-              spacing = v;
-              schedule();
-            },
-            { min: 0.001, max: 1000 },
-          ),
-        ),
+        sceneAppearance(model, (patch) => {
+          if (!ready()) return;
+          setModel({ ...model, ...patch });
+        }),
+        draftingSettings(),
         button('Fit scene', () => viewAction('fit')),
         button('Download PGFPlots .tex', async () => {
           try {
@@ -801,9 +1127,8 @@ export function mountSceneWorkspace(
       }
       view = fitted(bounds);
       if (cmd === 'actual-size') {
-        const r = board.getBoundingClientRect(),
-          span = Math.max(1, bounds.right - bounds.left, bounds.top - bounds.bottom);
-        const px = 2.54 / (96 * (model.camera ? 1 : Math.min(1, 8 / span)));
+        const r = board.getBoundingClientRect();
+        const px = 2.54 / (96 * scenePrintScale(model, geom.bounds));
         view.w = Math.max(1, r.width) * px;
         view.h = Math.max(1, r.height) * px;
       }
@@ -822,47 +1147,7 @@ export function mountSceneWorkspace(
   const pathData = (points) =>
     points.map(([x, y], i) => (i ? 'L' : 'M') + round(x) + ' ' + round(-y)).join('');
   function drawGrid() {
-    guide.replaceChildren();
-    if (!grid) return;
-    const missing = axes.findIndex((k) => !constructionPlane.includes(k));
-    const included = [0, 1, 2].filter((k) => k !== missing);
-    const r = board.getBoundingClientRect();
-    const corners = [
-      [r.left, r.top],
-      [r.right, r.top],
-      [r.left, r.bottom],
-      [r.right, r.bottom],
-    ].map(([x, y]) => unproject3D(model, viewCoords(x, y), constructionPlane, height));
-    if (corners.some((p) => !p)) return;
-    const lower = [0, 1, 2].map((k) => Math.min(...corners.map((p) => p[k])));
-    const upper = [0, 1, 2].map((k) => Math.max(...corners.map((p) => p[k])));
-    const project = sceneCamera(model).project,
-      lines = [];
-    for (const axis of included) {
-      const across = included.find((k) => k !== axis);
-      const stride = spacing * Math.max(1, Math.ceil((upper[axis] - lower[axis]) / (48 * spacing)));
-      const start = Math.floor(lower[axis] / stride),
-        end = Math.ceil(upper[axis] / stride);
-      for (let i = start; i <= end; i++) {
-        const a = [0, 0, 0],
-          b = [0, 0, 0];
-        a[missing] = b[missing] = height;
-        a[axis] = b[axis] = i * stride;
-        a[across] = lower[across];
-        b[across] = upper[across];
-        lines.push(pathData([project(a), project(b)]));
-      }
-    }
-    guide.append(
-      svg('path', {
-        d: lines.join(''),
-        fill: 'none',
-        stroke: '#d9d3c7',
-        'stroke-opacity': 0.72,
-        'stroke-width': 0.6,
-        'vector-effect': 'non-scaling-stroke',
-      }),
-    );
+    gridLayer(prefs, model, constructionPlane, height, grid || (placing && !skipDrawGrid), board);
   }
   function drawOverlay() {
     overlay.replaceChildren();
@@ -903,7 +1188,25 @@ export function mountSceneWorkspace(
         );
       }
     }
-    if (mode === 'select' && selected.size === 1 && first()?.visible) {
+    if (mode === 'select' && selected.size === 1 && first()?.kind === 'inset' && first().visible) {
+      const f = geom.insetFrames?.get(first().id);
+      if (f)
+        overlay.append(
+          svg('rect', {
+            x: f.cx - f.w / 2,
+            y: -f.cy - f.h / 2,
+            width: f.w,
+            height: f.h,
+            fill: 'none',
+            stroke: '#aa674d',
+            'stroke-width': 1,
+            'stroke-dasharray': '3 4',
+            'vector-effect': 'non-scaling-stroke',
+            'pointer-events': 'none',
+          }),
+        );
+    }
+    if (mode === 'select' && selected.size === 1 && first()?.visible && first().kind !== 'inset') {
       const o = first();
       const handles =
         o.points?.length > 32
@@ -981,10 +1284,9 @@ export function mountSceneWorkspace(
     }
   }
   function renderPaths() {
-    const output = document.createDocumentFragment(),
-      span = Math.max(1, geom.bounds.right - geom.bounds.left, geom.bounds.top - geom.bounds.bottom);
+    const output = document.createDocumentFragment();
     // The TeX exporter uses centimetres in the projected coordinate system.
-    const printScale = model.camera ? 1 : Math.min(1, 8 / span),
+    const printScale = scenePrintScale(model, geom.bounds),
       px = 2.54 / (96 * printScale);
     let previous,
       combined = [];
@@ -1072,7 +1374,26 @@ export function mountSceneWorkspace(
       }
       output.append(g);
     }
+    // Inset interiors participate in selection and dragging just like a sheet of paper.
+    const frames = new Map(geom.insetFrames);
+    const hitFrame = (id, f) =>
+      output.append(
+        svg('rect', {
+          'data-object': id,
+          'data-inset-frame': '',
+          x: f.cx - f.w / 2,
+          y: -f.cy - f.h / 2,
+          width: f.w,
+          height: f.h,
+          fill: 'transparent',
+        }),
+      );
     for (const p of geom.paint) {
+      if (frames.has(p.objectId)) {
+        flush();
+        hitFrame(p.objectId, frames.get(p.objectId));
+        frames.delete(p.objectId);
+      }
       if (!p.points) {
         flush();
         appendMark(p);
@@ -1098,6 +1419,7 @@ export function mountSceneWorkspace(
       combined.push(pathData(p.points) + (p.closed ? 'Z' : ''));
     }
     flush();
+    for (const [id, frame] of frames) hitFrame(id, frame);
     art.replaceChildren(output);
   }
   function paint() {
@@ -1106,6 +1428,7 @@ export function mountSceneWorkspace(
       snapTargets = null;
       geom = sceneGeometry(model, { interactive: !!drag || twist !== null });
       fitIfEmpty();
+      navigation.update(model);
       drawGrid();
       renderPaths();
       drawOverlay();
@@ -1124,13 +1447,13 @@ export function mountSceneWorkspace(
       });
   }
   let snapTargets = null;
-  function snapPoint(p, offset, exclude) {
-    if (!snap) return p.map(round);
-    if (!snapTargets) {
+  function snapPoint(p, offset, exclude, bypass = false) {
+    if (!snap || bypass) return p.map(round);
+    if (prefs.snapObjects && !snapTargets) {
       const project = sceneCamera(model).project;
       snapTargets = [];
       for (const o of model.objects) {
-        if (!o.visible || o.at) continue;
+        if (!o.visible || o.at || o.kind === 'inset') continue;
         const transform = objectTransform(o);
         for (const [, v] of handlePoints(o)) {
           const world = transform.forward(v);
@@ -1138,13 +1461,13 @@ export function mountSceneWorkspace(
         }
       }
       for (const m of geom.marks)
-        if (m.objectId) snapTargets.push({ id: m.objectId, world: m.xyz, screen: [m.x, m.y] });
+        if (m.objectId && !m.page) snapTargets.push({ id: m.objectId, world: m.xyz, screen: [m.x, m.y] });
     }
     const fixed = axes.findIndex((k) => !constructionPlane.includes(k)),
       cursor = project3D(model, p);
     let best = null,
-      dist = 9 * unit();
-    for (const { id, world, screen } of snapTargets) {
+      dist = prefs.tolerance * unit();
+    for (const { id, world, screen } of prefs.snapObjects ? snapTargets : []) {
       if (exclude?.has(id) || Math.abs(world[fixed] - offset) > 0.00001) continue;
       const d = Math.hypot(screen[0] - cursor[0], screen[1] - cursor[1]);
       if (d < dist) {
@@ -1152,14 +1475,14 @@ export function mountSceneWorkspace(
         best = world;
       }
     }
-    return best || p.map((v, i) => (i === fixed ? offset : round(Math.round(v / spacing) * spacing)));
+    return best || (prefs.snapGrid ? nearestPlaneVertex(p, constructionPlane, offset, prefs) : p).map(round);
   }
-  function pointAt(x, y) {
+  function pointAt(x, y, bypass = false) {
     const p = unproject3D(model, viewCoords(x, y), constructionPlane, height);
-    return p && snapPoint(p, height);
+    return p && snapPoint(p, height, null, bypass);
   }
   function placementAt(e) {
-    const p = pointAt(e.clientX, e.clientY);
+    const p = pointAt(e.clientX, e.clientY, e.altKey);
     if (!p) report('This work plane is edge-on. Change the plane or orbit the view.');
     return p;
   }
@@ -1246,7 +1569,7 @@ export function mountSceneWorkspace(
     }
     if (!drag) {
       if (placing) {
-        hover = pointAt(e.clientX, e.clientY);
+        hover = pointAt(e.clientX, e.clientY, e.altKey);
         readout.textContent = hover ? hover.map((v) => Number(v.toFixed(2))).join(', ') : '';
         drawOverlay();
       }
@@ -1288,7 +1611,9 @@ export function mountSceneWorkspace(
       const length = vx * vx + vy * vy;
       if (length > 1e-12) {
         const t = d.value + ((cursor[0] - start[0]) * vx + (cursor[1] - start[1]) * vy) / length;
-        const value = round(clamp(snap ? Math.round(t / spacing) * spacing : t, d.min, d.max));
+        const value = round(
+          clamp(snap && prefs.snapGrid && !e.altKey ? Math.round(t / spacing) * spacing : t, d.min, d.max),
+        );
         if (o.kind === 'circle') o.radius = value;
         else o.surface[d.key.slice('dimension-'.length)] = value;
         readout.textContent = d.label + ' ' + value;
@@ -1297,17 +1622,44 @@ export function mountSceneWorkspace(
       return;
     }
     if (!['handle', 'object'].includes(drag.kind)) return;
+    const o = model.objects.find((o) => o.id === drag.target);
+    if (constructed.has(o.kind)) return;
+    const original = drag.before.objects.find((v) => v.id === o.id);
+    const screenDelta = sub(viewCoords(e.clientX, e.clientY), viewCoords(drag.startX, drag.startY));
+    const moveInset = (item) => {
+      const before = drag.before.objects.find((v) => v.id === item.id);
+      item.origin = [round(before.origin[0] + screenDelta[0]), round(before.origin[1] + screenDelta[1]), 0];
+    };
+    if (o.kind === 'inset') {
+      for (const item of objects()) {
+        if (item.kind === 'inset') moveInset(item);
+        else if (!constructed.has(item.kind)) {
+          const before = drag.before.objects.find((v) => v.id === item.id);
+          const projected = project3D(model, before.origin);
+          const axis = axes.findIndex((k) => !constructionPlane.includes(k));
+          const world = unproject3D(
+            model,
+            add(projected.slice(0, 2), screenDelta),
+            constructionPlane,
+            before.origin[axis],
+          );
+          if (world) item.origin = world.map(round);
+        }
+      }
+      readout.textContent = o.origin
+        .slice(0, 2)
+        .map((n) => Number(n.toFixed(2)))
+        .join(', ');
+      schedule();
+      return;
+    }
     if (!drag.start) {
-      if (!constructed.has(model.objects.find((o) => o.id === drag.target)?.kind))
-        report('This work plane is edge-on. Change the plane or orbit the view.');
+      report('This work plane is edge-on. Change the plane or orbit the view.');
       return;
     }
     const pointer = unproject3D(model, viewCoords(e.clientX, e.clientY), constructionPlane, drag.offset);
     if (!pointer) return;
-    const p = snapPoint(add(drag.anchor, sub(pointer, drag.start)), drag.offset, selected);
-    const o = model.objects.find((o) => o.id === drag.target);
-    if (constructed.has(o.kind)) return;
-    const original = drag.before.objects.find((v) => v.id === o.id);
+    const p = snapPoint(add(drag.anchor, sub(pointer, drag.start)), drag.offset, selected, e.altKey);
     if (drag.kind === 'handle' && drag.key !== 'origin') {
       const q = localPoint(original, p).map(round);
       if (o.kind === 'plane') o.points = editPlaneVertex(original.points, Number(drag.key), q);
@@ -1316,7 +1668,8 @@ export function mountSceneWorkspace(
     } else {
       const delta = sub(p, drag.anchor);
       for (const obj of objects())
-        if (!constructed.has(obj.kind)) {
+        if (obj.kind === 'inset') moveInset(obj);
+        else if (!constructed.has(obj.kind)) {
           const base = drag.before.objects.find((v) => v.id === obj.id);
           obj.origin = add(base.origin, delta).map(round);
         }
@@ -1360,7 +1713,11 @@ export function mountSceneWorkspace(
         if (ids.has(g.target)) ids.delete(g.target);
         else ids.add(g.target);
         select([...ids]);
-      } else if (g.kind === 'orbit' && mode === 'select') select([]);
+        return;
+      } else if (g.kind === 'orbit' && mode === 'select') {
+        select([]);
+        return;
+      }
     } else if (['object', 'handle', 'orbit'].includes(g.kind)) {
       if (!commit()) {
         model = clone(saved);
@@ -1373,7 +1730,17 @@ export function mountSceneWorkspace(
     if (placing === 'polyline' || placing === 'polygon') {
       e.preventDefault();
       makeDrawing();
+      return;
     }
+    if (mode !== 'select' || placing) return;
+    // Pointer capture makes the board the click target after a press; the
+    // element at the click location still identifies the precise sheet.
+    const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-object]');
+    const id = (hit && board.contains(hit) ? hit : e.target.closest('[data-object]'))?.dataset.object;
+    if (!model.objects.some((o) => o.id === id && o.kind === 'inset') || !select([id])) return;
+    prefs.collapsed = false;
+    sizePanel();
+    root.querySelector('[data-edit-inset]')?.click();
   };
   board.onpointerup = (e) => endPointer(e);
   board.onpointercancel = board.onlostpointercapture = (e) => endPointer(e, true);
@@ -1487,7 +1854,10 @@ export function mountSceneWorkspace(
   window.addEventListener('keyup', liftSpace);
   window.addEventListener('blur', liftSpace);
   const resize = new ResizeObserver(() => {
-    if (!dead) drawOverlay();
+    if (!dead) {
+      drawGrid();
+      drawOverlay();
+    }
   });
   resize.observe(board);
   const unsub = onLabelsReady(schedule);
@@ -1507,6 +1877,7 @@ export function mountSceneWorkspace(
       picker?.close();
       unsub();
       resize.disconnect();
+      small.removeEventListener('change', sizePanel);
       detach();
       document.removeEventListener('gestureend', finishTwist);
       window.removeEventListener('blur', finishTwist);

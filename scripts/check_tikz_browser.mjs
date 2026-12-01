@@ -202,7 +202,7 @@ try {
     "document.documentElement?.dataset.ready==='true' && !document.querySelector('#empty-state').hidden",
   );
   const starterTitles = await evaluate("Array.from(document.querySelectorAll('.start-examples a'), a => a.textContent)");
-  assert.deepEqual(starterTitles, ['E8 Coxeter plane', 'Integral Apollonian packing', 'Möbius strip']);
+  assert.deepEqual(starterTitles, ['Hopf fibers', 'Stereographic circles', 'Logarithm helicoid']);
   const startPan = await evaluate(`(async () => {
     await new Promise(requestAnimationFrame);
     const sheet = document.querySelector('#canvas > rect:nth-of-type(2)');
@@ -911,7 +911,7 @@ try {
   await checkPage('example collection controls', "!!document.querySelector('dialog.examples-gallery[open] [aria-label=\"Search examples\"]')");
   await setControl('Example collection', 'Featured', 'change');
   assert.deepEqual((await visibleExamples()).slice(0, 3), starterTitles);
-  assert.equal((await visibleExamples()).length, 6);
+  assert.equal((await visibleExamples()).length, 11);
   await setControl('Example collection', 'All examples', 'change');
   await setControl('Search examples', 'exact rows', 'input');
   await setControl('Example collection', 'Starter', 'change');
@@ -1078,6 +1078,81 @@ try {
   console.log(
     'PASS downloadable 3D PGFPlots, visual re-import, editing in original format, undo and freshly typeset proof',
   );
+
+  await click('new');
+  await checkPage('new figure starter collections', "!document.querySelector('#empty-state').hidden");
+  const hybridTitles = ['Stereographic circles', 'Logarithm helicoid', 'Saddle and level curves'];
+  for (const [collection, titles] of [
+    ['3D', ['Hopf fibers', 'Two rulings of a hyperboloid', 'Trefoil on a torus']],
+    ['3D + 2D', hybridTitles],
+    ['2D', ['E8 Coxeter plane', 'Integral Apollonian packing', 'Cayley conformal grid']],
+    ['Featured', starterTitles],
+  ]) {
+    await buttonByText('.start-collections button', collection);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.start-examples a'), a => a.textContent)"), titles);
+    assert.equal(await evaluate("document.querySelector('.start-collections [aria-pressed=true]').textContent"), collection);
+  }
+  await click('file');
+  await buttonByText('#file-dialog button', 'Examples');
+  await checkPage('hybrid gallery filter', "!!document.querySelector('.examples-gallery[open] [aria-label=\"Example collection\"]')");
+  await setControl('Example collection', '3D + 2D', 'change');
+  assert.deepEqual(await visibleExamples(), hybridTitles);
+  await buttonByText('.example-grid button:not([hidden])', 'Saddle and level curves');
+  await checkPage('hybrid saddle scene', "document.querySelector('#document-title').value==='Saddle and level curves' && !!document.querySelector('[aria-label=\"Edit scene object\"]')");
+  const originalHybrid = await currentSource();
+  const readInset = source => sceneRanges(source)[0].model.objects.find(o => o.kind === 'inset');
+  const originalInset = readInset(originalHybrid);
+  const linkedIndex = originalInset.items.findIndex(item => item.kind === 'projection');
+  assert.notEqual(linkedIndex, -1);
+  async function openContourEditor() {
+    await setControl('Edit scene object', originalInset.id, 'change');
+    await buttonByText('.s3-panel button', 'Edit 2D plot…');
+    await checkPage('inset drafting canvas', "!!document.querySelector('.inset-dialog[open] .inset-sketch rect')");
+  }
+  await openContourEditor();
+  await setControl('Inset element', String(linkedIndex), 'change');
+  assert.equal(await evaluate("document.querySelector('[aria-label=\"Projection source\"]').value"), originalInset.items[linkedIndex].sourceId);
+  assert.deepEqual(await evaluate("Array.from(document.querySelector('[aria-label=\"Projection plane\"]').options, o => o.value)"), ['xy', 'xz', 'yz']);
+  await setControl('Projection plane', 'xz', 'change');
+  await setControl('Add inset element', 'point', 'change');
+  const plotClick = await evaluate(`(() => {
+    const board = document.querySelector('.inset-sketch'), frame = board.querySelector('rect').getBBox();
+    const click = new DOMPoint(frame.x + .25 * frame.width, frame.y + .25 * frame.height).matrixTransform(board.getScreenCTM());
+    return {x:click.x, y:click.y};
+  })()`);
+  await press(plotClick);
+  await checkPage('placed editable inset point', "!!document.querySelector('.inset-dialog [aria-label=\"TeX label\"]')");
+  const placedXY = await evaluate("['x','y'].map(k => document.querySelector('.inset-dialog [aria-label=\"'+k+'\"]').valueAsNumber)");
+  assert.ok(Math.abs(placedXY[0] - (.75 * originalInset.xmin + .25 * originalInset.xmax)) < .04);
+  assert.ok(Math.abs(placedXY[1] - (.25 * originalInset.ymin + .75 * originalInset.ymax)) < .04);
+  await setControl('x', '-0.82', 'change');
+  await setControl('y', '1.24', 'change');
+  await setControl('TeX label', 'Q_{7}', 'change');
+  assert.equal(await currentSource(), originalHybrid);
+  await buttonByText('.inset-dialog footer button', 'Apply to scene');
+  await checkPage('applied inset draft', "!document.querySelector('.inset-dialog[open]')");
+  const updatedHybrid = await currentSource(), updatedInset = readInset(updatedHybrid);
+  assert.equal(updatedInset.items.length, originalInset.items.length + 1);
+  assert.equal(updatedInset.items[linkedIndex].plane, 'xz');
+  const addedPoint = updatedInset.items.at(-1);
+  assert.equal(addedPoint.kind, 'point');
+  assert.deepEqual(addedPoint.at, [-.82, 1.24]);
+  assert.equal(addedPoint.text, 'Q_{7}');
+  assert.match(updatedHybrid, /\\node\[[^\n]*\{\$Q_\{7\}\$\};/);
+  await openContourEditor();
+  await setControl('Inset element', String(updatedInset.items.length - 1), 'change');
+  await setControl('TeX label', 'R_{8}', 'change');
+  await buttonByText('.inset-dialog footer button', 'Cancel');
+  assert.equal(await currentSource(), updatedHybrid);
+  await click('undo');
+  assert.equal(await currentSource(), originalHybrid);
+  await click('redo');
+  assert.equal(await currentSource(), updatedHybrid);
+  await buttonByText('.s3-bar button', 'Done');
+  await checkPage('browser TeX proof of the edited hybrid figure',
+    "!document.querySelector('.s3-board') && document.querySelector('.compiled-board')?.dataset.stale==='false' && document.querySelector('.compiled-figure img')?.naturalWidth>0");
+  assert.deepEqual(await evaluate('pageErrors'), []);
+  console.log('PASS starter collection filters, hybrid gallery, linked projection, visual inset point placement, editable TeX, atomic undo/redo and freshly typeset proof');
 } catch (error) {
   if (evaluate) {
     const state = await evaluate(

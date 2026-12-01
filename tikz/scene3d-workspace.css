@@ -426,3 +426,297 @@ dialog.s3-dialog[open] {
 .s3-tiles .shape-thumbnail {
   fill: none;
 }
+
+/* The viewport controls are anchored to the page, outside the exported SVG. */
+.s3-body {
+  grid-template-columns: minmax(0, 1fr) clamp(195px, var(--s3-side-width, 265px), 48%);
+}
+.s3[data-collapsed='true'] .s3-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.s3[data-collapsed='true'] .s3-side {
+  display: none;
+}
+.s3-side {
+  position: relative;
+}
+.s3-resize {
+  position: absolute;
+  z-index: 2;
+  inset: 0 auto 0 0;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.s3-resize:hover,
+.s3-resize:focus-visible {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.s3-nav {
+  position: absolute;
+  right: 10px;
+  top: 8px;
+  bottom: 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.s3-cube {
+  width: 77px;
+  height: 77px;
+  overflow: visible;
+  pointer-events: none;
+}
+.s3-cube-face {
+  pointer-events: auto;
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+}
+.s3-cube-face polygon {
+  stroke: #907b62;
+  stroke-width: 0.75;
+  stroke-linejoin: round;
+}
+.s3-cube-face[data-plane='xy'] polygon {
+  fill: #f5eddd;
+}
+.s3-cube-face[data-plane='xz'] polygon {
+  fill: #e7d9c4;
+}
+.s3-cube-face[data-plane='yz'] polygon {
+  fill: #d7c8b7;
+}
+.s3-cube-face text {
+  pointer-events: none;
+  fill: #514638;
+  font: 600 7px/1 var(--sans);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.s3-cube-face:hover polygon,
+.s3-cube-face:focus-visible polygon {
+  fill: #f5d6ad;
+  stroke: var(--accent);
+  stroke-width: 1.7;
+}
+.s3-zoom,
+.s3-tools {
+  display: inline-flex;
+  gap: 0;
+  align-items: stretch;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--paper);
+}
+.s3-zoom {
+  pointer-events: auto;
+  box-shadow: 0 1px 4px #382b1914;
+}
+.s3 .s3-zoom button,
+.s3 .s3-tools button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.s3 .s3-tools button[aria-pressed='true'] {
+  background: var(--selected);
+}
+.s3 .s3-zoom button {
+  width: 33px;
+  height: 29px;
+  display: grid;
+  place-items: center;
+}
+.s3-zoom button + button,
+.s3-tools button + button {
+  box-shadow: inset 1px 0 var(--rule);
+}
+.s3 .s3-zoom button:hover,
+.s3 .s3-tools button:hover {
+  background: var(--selected);
+}
+.s3-zoom .icon,
+.s3-collapse .icon,
+.s3-foot .icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex: none;
+}
+.s3-foot button:not([hidden]),
+.s3-plane-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.s3-plane-label span {
+  color: var(--muted);
+}
+.s3 .s3-foot button,
+.s3 .s3-foot select {
+  min-height: 28px;
+}
+.s3 .s3-config,
+.s3 .s3-collapse {
+  display: inline-grid;
+  place-items: center;
+}
+.s3 .s3-bar button,
+.s3 .s3-bar select {
+  min-height: 32px;
+}
+.s3-tabs button {
+  min-height: 32px;
+}
+.s3 .s3-selection-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.s3-object-swatch {
+  border: 1px solid var(--rule);
+  width: 0.72rem;
+  height: 0.72rem;
+  border-radius: 50%;
+  flex: none;
+}
+.s3 .s3-selection-switch select {
+  flex: 1;
+  min-width: 0;
+  font: 600 16px/1.3 var(--display);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.s3-panel > details:not(.s3-fields),
+.s3-panel .s3-fields details {
+  border-block-start: 1px solid var(--rule);
+  padding: 7px 0;
+}
+.s3-panel summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.s3-panel details[open] > summary {
+  margin-bottom: 7px;
+}
+.s3-object-actions .s3-row,
+.s3-snap-targets {
+  margin-top: 7px;
+}
+.s3-snap-targets {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.s3-drafting > button {
+  margin-top: 8px;
+}
+.s3-layer-name[aria-pressed='true'] {
+  font-weight: 600;
+}
+.s3-panel .s3-name {
+  border: 1px solid var(--rule);
+  padding: 5px 7px;
+  font: inherit;
+}
+.s3-zoom button:focus-visible,
+.s3-tools button:focus-visible {
+  outline-offset: -2px;
+}
+@media (max-width: 650px) {
+  .s3-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(100px, 1fr) minmax(0, var(--s3-side-height, 37%));
+  }
+  .s3[data-collapsed='true'] .s3-body {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .s3-side {
+    padding-top: 8px;
+  }
+  .s3-resize {
+    inset: 0 0 auto;
+    width: 100%;
+    height: 9px;
+    cursor: row-resize;
+  }
+  .s3-resize::after {
+    position: absolute;
+    content: '';
+    width: 32px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--rule);
+    left: calc(50% - 16px);
+    top: 2px;
+  }
+  .s3-cube {
+    width: 63px;
+    height: 63px;
+  }
+  .s3-nav {
+    right: 5px;
+    top: 3px;
+    bottom: 5px;
+  }
+  .s3 .s3-zoom button {
+    width: 29px;
+    height: 27px;
+  }
+  .s3 .s3-foot button,
+  .s3 .s3-foot select,
+  .s3 .s3-tabs button {
+    min-height: 30px;
+  }
+  .s3 .s3-foot .icon {
+    width: 14px;
+    height: 14px;
+  }
+  .s3-plane-label span {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .s3-cube-face polygon {
+    transition: fill 100ms;
+  }
+}
+.s3-nav {
+  justify-content: flex-start;
+  align-items: center;
+}
+.s3 .s3-nav select {
+  pointer-events: auto;
+  align-self: center;
+  width: 66px;
+  min-height: 25px;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+.s3-nav .s3-zoom {
+  margin-top: auto;
+  align-self: flex-end;
+}
+.s3-list-tools button {
+  font-size: 12px;
+}
+.s3-layer-list {
+  display: grid;
+  gap: 4px;
+}
+.s3-layer-list .s3-layer[hidden] {
+  display: none;
+}
+@media (max-width: 650px) {
+  .s3 .s3-source {
+    display: none;
+  }
+  .s3 .s3-nav select {
+    width: 60px;
+    font-size: 11px;
+  }
+}
