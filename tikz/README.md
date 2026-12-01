@@ -2,6 +2,8 @@
 
 [TikZ Studio](https://zengrf.github.io/tikz/) is a static, local-first visual TikZ editor. Use the canvas to draw, open an existing TeX file, or choose a commutative diagram or plot from File → Examples. The Source panel edits the same document as the canvas. Actions searches for tools, geometric constructions, alignment, and export commands.
 
+From **File → Insert existing figure…**, choose a saved drawing, open a TeX file or project ZIP, paste TikZ or a diagram link, or choose a PNG or JPEG. For a document with several figures, use the preview to choose one. Compatible geometry can join the current drawing or start a separate figure. Drag an inserted image to position it, drag its corner to resize, or set its exact width in the inspector. Save a project ZIP to carry images and other dependencies with the TeX. [Open the figure picker](https://zengrf.github.io/tikz/#insert-figure).
+
 Drag with the arrow or shape tools, double-click a label to edit its LaTeX, and Shift-click to extend a selection. Copy, cut, and paste a selection with the usual keyboard shortcuts. A copied selection also pastes as editable TikZ in a text editor.
 
 The magnet toggles snapping. Its chevron lets you choose geometry, alignment guides, and grid points separately. Hold Alt while dragging to suppress snapping, or press `]` to cycle between nearby targets. Space-drag pans. Escape cancels a gesture. For a measured segment, choose Exact segment in Actions or start a line and press Tab. Length accepts cm, mm, in, or pt.
@@ -14,7 +16,7 @@ The editor uses IndexedDB for local drafts. Browser storage is specific to a bro
 
 ## Plotting a plane curve
 
-Choose **Plot → Add → Curve equation**. Enter `y=sin(x)`, `x=y^2`, `(cos(t),sin(2*t))`, `r=1+cos(t)`, or `y^2=x^3-x`. Set the domain and angle units in the same dialog. For a working example, open **File → Examples → Nodal cubic**, then **Edit plot**. Add a point at the origin and cycle the snap targets with `]` to choose a branch before constructing its tangent.
+Choose **Plot → Add → Curve equation**. Enter `y=sin(x)`, `x=y^2`, `(cos(t),sin(2*t))`, `r=1+cos(t)`, or `y^2=x^3-x`. Set the domain and angle units in the same dialog. For a working example, open **File → Examples → Nodal cubic**. Add a point at the origin and cycle the snap targets with `]` to choose a branch before constructing its tangent.
 
 - **Add → Exact point or label** accepts coordinates such as `3/2` and `sqrt(2)`. Attach a point to a curve or snap to an intercept, extremum or intersection. Select it to construct a tangent, normal or projection. Dragging a label adjusts its printed offset while its attachment stays on the curve.
 - **Add → Construct by points** builds circles and arcs through three points, a conic through five, or a cubic Bézier with two tangent handles. Enter the coordinates or pick them on the plot. Drag control points to revise the construction.

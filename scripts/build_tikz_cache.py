@@ -32,6 +32,7 @@ def build():
     core.extend(APP.glob('*.css'))
     core.extend(path for path in APP.glob('*.mjs') if not path.name.startswith('compiler'))
     core.extend((APP / 'lib').glob('*.mjs'))
+    core.extend((APP / 'example-previews').glob('*.svg'))
     core.extend(materials / (name + '.webp') for name in textures)
     core.extend((fonts / 'fonts').glob('*.ttf'))
     core.extend([fonts / 'fonts.css', ROOT / 'assets/visualizers/math-ink/vendor/mathjax-tex-svg.js'])

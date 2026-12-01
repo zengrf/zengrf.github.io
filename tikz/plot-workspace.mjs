@@ -21,6 +21,7 @@ import {
   uid,
 } from './plot-editors.mjs';
 import { editData, fitDialog, familyDialog, parameterManager } from './plot-data.mjs';
+import { plotDialog, itemPreview } from './plot-preview.mjs';
 import { svg, viewFor, zoomView, panView, paintPlot, hitsAt, ink } from './plot-display.mjs';
 
 const independent = new Set(['function', 'sideways', 'parametric', 'implicit', 'polar', 'data']);
@@ -76,9 +77,12 @@ const help = {
 const validBounds = (b) =>
   b && Number.isFinite(b.xmin + b.xmax + b.ymin + b.ymax) && b.xmax > b.xmin && b.ymax > b.ymin;
 
-export function mountPlotWorkspace(host, { model: initial, onChange, onClose, onStatus, onSource }) {
+export function mountPlotWorkspace(
+  host,
+  { model: initial, axisIndex = 0, onAxisChange, onChange, onClose, onStatus, onSource },
+) {
   let model = initial,
-    axisId = model.axes[0]?.id,
+    axisId = (model.axes[axisIndex] || model.axes[0])?.id,
     selected = null,
     mode = 'select',
     stage = [],
@@ -102,6 +106,7 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     feedback = '',
     magnet = true,
     sheet = false,
+    sheetScale = 1,
     tempMark = null;
   let worker = null,
     workerStart = 0,
@@ -207,7 +212,9 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     board.dataset.mode = mode;
     nextTarget.hidden = hits.length < 2;
   }
-  function setMode(m, quiet = false) {
+  function setMode(m, quiet = false, focus = true) {
+    const wasSheet = sheet;
+    if (gesture && board.hasPointerCapture(gesture.id)) board.releasePointerCapture(gesture.id);
     mode = m;
     stage = [];
     construction = null;
@@ -217,9 +224,13 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     tempMark = null;
     sheet = false;
     overlay.replaceChildren();
+    if (wasSheet) {
+      controls();
+      queueDraw();
+    }
     updateMode();
     if (!quiet) local(help[m] || '');
-    board.focus({ preventScroll: true });
+    if (focus) board.focus({ preventScroll: true });
   }
   function remember(id) {
     selected = id;
@@ -236,6 +247,11 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     );
     if (model.axes.length > 1) panels.append(el('option', { value: '__sheet' }, 'All panels'));
     panels.value = sheet ? '__sheet' : a.id;
+    head.querySelector('.primary').hidden = sheet;
+    selectButton.parentElement.hidden = sheet;
+    axisButton.hidden = sheet;
+    foot.hidden = sheet;
+    position.hidden = sheet;
     const choices = [
       ['', 'Axis'],
       ...a.curves.map((c, i) => [c.id, titleOf(c) || 'Curve ' + (i + 1)]),
@@ -246,7 +262,7 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     if (!choices.some(([id]) => id === selected)) selected = null;
     remember(selected);
     updateMode();
-    liveParams.hidden = !a.parameters.length;
+    liveParams.hidden = sheet || !a.parameters.length;
     sliders.replaceChildren(
       ...a.parameters.map((p, i) => {
         const s = el('input', {
@@ -344,6 +360,8 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
   }
   function choosePanel(id) {
     if (id === '__sheet') {
+      setMode('select', true);
+      invalidate();
       sheet = true;
       controls();
       queueDraw();
@@ -351,7 +369,9 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     }
     if (!model.axes.some((a) => a.id === id)) return;
     axisId = id;
+    onAxisChange?.(model.axes.findIndex((a) => a.id === id));
     sheet = false;
+    previewParameters = null;
     camera = null;
     selected = null;
     setMode('select', true);
@@ -374,6 +394,7 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     queueDraw();
   }
   function drawSheet(w, h) {
+    const focusedPanel = document.activeElement?.closest?.('[data-panel]')?.dataset.panel;
     artwork.replaceChildren();
     overlay.replaceChildren();
     const panels = model.axes.map((axis, i) => ({ axis, i, c: effectiveConfig(model, axis) }));
@@ -384,30 +405,45 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
       loY = Math.min(...ys),
       hiY = Math.max(...panels.map((p, i) => ys[i] + p.c.height));
     const k = Math.min((w - 50) / Math.max(0.01, hiX - loX), (h - 50) / Math.max(0.01, hiY - loY));
+    sheetScale = k;
     for (const [i, p] of panels.entries()) {
       const width = p.c.width * k,
         height = p.c.height * k,
         x = 25 + (xs[i] - loX) * k,
         y = h - 25 - (ys[i] - loY) * k - height;
-      const rect = svg(
-        'rect',
-        { x, y, width, height, fill: '#fffdf8', stroke: '#987b56', 'data-panel': p.axis.id },
+      const name = p.axis.name || 'Panel ' + (i + 1);
+      const group = svg(
+        'g',
+        { 'data-panel': p.axis.id, tabindex: 0, role: 'button', 'aria-label': name },
         artwork,
       );
-      const label = svg('text', { x: x + 5, y: y + 15, 'data-panel': p.axis.id }, artwork);
-      label.textContent = p.axis.name || 'Panel ' + (i + 1);
-      rect.setAttribute('tabindex', '-1');
+      svg('rect', { x, y, width, height, fill: '#fffdf8', stroke: '#987b56' }, group);
+      const label = svg('text', { x: x + 5, y: y + 15 }, group);
+      label.textContent = name;
       const body = svg(
         'svg',
         { x, y: y + 18, width, height: Math.max(1, height - 18), 'pointer-events': 'none' },
-        artwork,
+        group,
       );
+      if (p.axis.id === focusedPanel) group.focus({ preventScroll: true });
       const pseudo = { ...p.axis, config: p.c },
         v = viewFor(p.c, width, Math.max(1, height - 18));
       paintPlot(body, pseudo, p.c, buildPlotSamples(pseudo, p.c), v, null, clipId + 'p' + i);
     }
     scene = null;
-    status.textContent = 'Select a panel to edit its axes.';
+    status.textContent = 'Drag panels to arrange them or click to edit. Arrow keys move a focused panel.';
+  }
+  function movePanel(id, dx, dy) {
+    change((_, m) => {
+      const panel = m.axes.find((p) => p.id === id);
+      if (!panel) return;
+      for (const [key, delta] of [
+        ['xCm', dx],
+        ['yCm', dy],
+      ]) {
+        panel.config[key] = Number(((Number(panel.config[key]) || 0) + delta).toFixed(4));
+      }
+    });
   }
   function scheduleSampling(a) {
     if (pending) return;
@@ -876,8 +912,19 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
   board.onpointerdown = guarded((e) => {
     if (e.button !== 0 && e.button !== 1) return;
     if (sheet) {
-      const id = e.target.closest('[data-panel]')?.getAttribute('data-panel');
-      if (id) choosePanel(id);
+      const panel = e.target.closest('[data-panel]');
+      if (panel && !gesture) {
+        panel.focus({ preventScroll: true });
+        gesture = {
+          type: 'panel',
+          id: e.pointerId,
+          panelId: panel.dataset.panel,
+          start: mapPoint(e),
+          scale: sheetScale,
+        };
+        board.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      }
       return;
     }
     if (!scene || !view) return;
@@ -913,6 +960,17 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     e.preventDefault();
   });
   board.onpointermove = guarded((e) => {
+    if (sheet && gesture?.type === 'panel' && e.pointerId === gesture.id) {
+      const p = mapPoint(e),
+        dx = p.x - gesture.start.x,
+        dy = p.y - gesture.start.y;
+      if (Math.hypot(dx, dy) > 3) gesture.moved = true;
+      if (gesture.moved)
+        artwork
+          .querySelector('[data-panel="' + CSS.escape(gesture.panelId) + '"]')
+          ?.setAttribute('transform', 'translate(' + dx + ' ' + dy + ')');
+      return;
+    }
     if (sheet || !view || !scene) return;
     const p = mapPoint(e);
     if (!gesture) {
@@ -957,6 +1015,13 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     gesture = null;
     const p = mapPoint(e);
     if (board.hasPointerCapture(e.pointerId)) board.releasePointerCapture(e.pointerId);
+    if (g.type === 'panel') {
+      const dx = p.x - g.start.x,
+        dy = p.y - g.start.y;
+      if (g.moved || Math.hypot(dx, dy) > 3) movePanel(g.panelId, dx / g.scale, -dy / g.scale);
+      else choosePanel(g.panelId);
+      return;
+    }
     if (g.type === 'pan') {
       tempMark = null;
       return;
@@ -1040,6 +1105,28 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
   );
   board.onkeydown = guarded((e) => {
     if (e.ctrlKey || e.metaKey) return;
+    if (sheet) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        choosePanel(axisId);
+        return;
+      }
+      const id = e.target.closest('[data-panel]')?.dataset.panel;
+      if (!id) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        choosePanel(id);
+      } else if (['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+        e.preventDefault();
+        const step = e.shiftKey ? 1 : 0.1;
+        movePanel(
+          id,
+          (Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')) * step,
+          (Number(e.key === 'ArrowUp') - Number(e.key === 'ArrowDown')) * step,
+        );
+      }
+      return;
+    }
     if ((e.key === ']' || e.key === '[' || (e.key === 'Tab' && hits.length > 1)) && hits.length > 1) {
       e.preventDefault();
       e.stopPropagation();
@@ -1081,7 +1168,7 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     const text = attachShorthandInput(el('input', { value: item.text || '' }), 'label'),
       dx = el('input', { value: item.dxPt ?? 4 }),
       dy = el('input', { value: item.dyPt ?? 4 });
-    modal(
+    plotDialog(
       'Construction label',
       el(
         'div',
@@ -1091,14 +1178,15 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
         field('Up (pt)', dy),
       ),
       {
-        accept: () => {
-          saveItem('marks', {
-            ...item,
-            text: expandLabelShorthands(text.value),
-            dxPt: number(dx.value),
-            dyPt: number(dy.value),
-          });
-        },
+        axis: a,
+        preview: itemPreview(a, 'marks'),
+        save: (mark) => saveItem('marks', mark),
+        read: () => ({
+          ...item,
+          text: expandLabelShorthands(text.value),
+          dxPt: number(dx.value),
+          dyPt: number(dy.value),
+        }),
       },
     );
   }
@@ -1168,7 +1256,7 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
       ['Angle through three points', () => setMode('angle')],
     ];
     if (item?.kind === 'data')
-      actions.unshift(['Fit or interpolate', () => fitDialog(item, (c) => saveItem('curves', c))]);
+      actions.unshift(['Fit or interpolate', () => fitDialog(a, item, (c) => saveItem('curves', c))]);
     if (item && independent.has(item.kind) && a.parameters.length)
       actions.unshift(['Freeze family members', () => familyDialog(a, item, (c) => saveItem('curves', c))]);
     if (selected) actions.push(['Delete selected object', remove]);
@@ -1212,12 +1300,35 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
     menu('Plot constructions', actions);
   }
   function panelsDialog() {
-    const a = active(),
-      kind = el(
-        'select',
-        {},
-        ...['Adjacent panel', 'Stacked panel', 'Inset'].map((s) => el('option', { value: s }, s)),
-      );
+    const a = active();
+    const placement = el('fieldset', { class: 'pw-panel-placement' }, el('legend', {}, 'Placement'));
+    const layouts = {
+      'Adjacent panel': [
+        [5, 13, 23, 18],
+        [34, 13, 23, 18],
+      ],
+      'Stacked panel': [
+        [17, 3, 26, 16],
+        [17, 25, 26, 16],
+      ],
+      Inset: [
+        [6, 4, 48, 35],
+        [31, 7, 20, 14],
+      ],
+    };
+    for (const [name, rects] of Object.entries(layouts)) {
+      const option = el('input', {
+        type: 'radio',
+        name: 'plot-panel-placement',
+        value: name,
+        checked: name === 'Adjacent panel',
+      });
+      const icon = svg('svg', { viewBox: '0 0 62 44', 'aria-hidden': 'true' });
+      for (const [i, [x, y, width, height]] of rects.entries()) {
+        svg('rect', { x, y, width, height, class: i ? 'pw-new-panel' : 'pw-old-panel' }, icon);
+      }
+      placement.append(el('label', {}, option, icon, el('span', {}, name)));
+    }
     const share = el('input', { type: 'checkbox', checked: true }),
       copy = el('input', { type: 'checkbox', checked: false });
     modal(
@@ -1225,24 +1336,25 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
       el(
         'div',
         { class: 'workspace-form pw-form' },
-        field('Placement', kind),
+        placement,
         field('Share horizontal limits', share),
         field('Copy curves', copy),
       ),
       {
         accept: () => {
+          const kind = placement.querySelector('input:checked').value;
           const entry = newAxis(),
             c = { ...a.config };
           delete c.shareX;
           delete c.shareY;
           const x = c.xCm || 0,
             y = c.yCm || 0;
-          if (kind.value === 'Inset') {
+          if (kind === 'Inset') {
             c.width *= 0.46;
             c.height *= 0.46;
             c.xCm = x + a.config.width - c.width - 0.2;
             c.yCm = y + a.config.height - c.height - 0.2;
-          } else if (kind.value === 'Stacked panel') {
+          } else if (kind === 'Stacked panel') {
             c.xCm = x;
             c.yCm = y - c.height - 1.5;
           } else {
@@ -1251,7 +1363,7 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
           }
           entry.placeWith = a.id;
           entry.config = { ...entry.config, ...c, shareX: share.checked ? a.id : '' };
-          entry.name = kind.value === 'Inset' ? 'Inset' : 'Panel ' + (model.axes.length + 1);
+          entry.name = kind === 'Inset' ? 'Inset' : 'Panel ' + (model.axes.length + 1);
           if (copy.checked) {
             entry.curves = a.curves
               .filter((c) => independent.has(c.kind))
@@ -1272,7 +1384,14 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
       ['Exact point or label', () => editAnchor(a, null, (m) => saveItem('marks', m))],
       [
         'Construct by points',
-        () => editConstruction(a, null, 'circle', null, startGeometry, (c) => saveItem('curves', c)),
+        () =>
+          menu('Construct by points', [
+            ...Object.entries(geometryTypes).map(([type, [label]]) => [label, () => startGeometry(type)]),
+            [
+              'Enter exact coordinates',
+              () => editConstruction(a, null, 'circle', null, startGeometry, (c) => saveItem('curves', c)),
+            ],
+          ]),
       ],
       ['Measurements from a table', () => editData(a, null, (c) => saveItem('curves', c))],
       ['Shaded region', guarded(() => editRegion(a, null, null, saveRegion))],
@@ -1302,14 +1421,21 @@ export function mountPlotWorkspace(host, { model: initial, onChange, onClose, on
   controls();
   queueDraw();
   return {
+    getAxisIndex: () => model.axes.findIndex((a) => a.id === axisId),
     update(next) {
       if (destroyed) return;
+      const previousIndex = model.axes.findIndex((a) => a.id === axisId);
+      const wasSheet = sheet;
+      setMode('select', true, false);
+      sheet = wasSheet && next.axes.length > 1;
       model = next;
       if (!native()) return;
       if (axisId !== native().id) {
-        axisId = native().id;
+        axisId = (model.axes[Math.max(0, Math.min(previousIndex, model.axes.length - 1))] || native()).id;
+        selected = null;
         camera = null;
       }
+      onAxisChange?.(model.axes.findIndex((a) => a.id === axisId));
       previewParameters = null;
       invalidate();
       controls();

@@ -1,8 +1,10 @@
+import { plotDialog, itemPreview } from './plot-preview.mjs';
 import { expandLabelShorthands } from './math-shorthand.mjs';
 import { attachShorthandInput } from './shorthand-ui.mjs';
+import { effectiveConfig } from './plot-model.mjs';
 import { split } from './plot-tex.mjs';
-import { el, field, button, modal } from './dom.mjs';
-import { compileExpression, fitData } from './plot-math.mjs';
+import { el, field, button } from './dom.mjs';
+import { compileExpression } from './plot-math.mjs';
 import { constructCurve } from './plot-constructions.mjs';
 
 export const uid = () => 'p' + crypto.randomUUID().replaceAll('-', '').slice(0, 12);
@@ -134,7 +136,7 @@ export function editCurve(axis, old, save) {
   }
   kind.onchange = change;
   change();
-  modal(
+  plotDialog(
     old ? 'Edit curve' : 'Add curve',
     form(
       field('Type', kind),
@@ -143,7 +145,10 @@ export function editCurve(axis, old, save) {
       details('Appearance and angles', field('Legend entry', label), field('Stroke', color), angleRow),
     ),
     {
-      accept: () => {
+      axis,
+      save,
+      preview: itemPreview(axis, 'curves'),
+      read: () => {
         const def = curveDefinition(input.value, kind.value);
         const v = params(axis),
           independent = {
@@ -174,7 +179,7 @@ export function editCurve(axis, old, save) {
         } else if (def.kind === 'parametric' || def.kind === 'polar')
           c.domain = [0, angle.value === 'deg' ? 360 : 2 * Math.PI];
         else delete c.domain;
-        save(c);
+        return c;
       },
     },
   );
@@ -242,9 +247,10 @@ export function editAxis(model, axis, save) {
     }
     input.xtick.value = ticks.join(',');
     input.xticklabels.value = labels.join(',');
+    input.xtick.dispatchEvent(new Event('input', { bubbles: true }));
   };
   const warn = el('small', { role: 'status' });
-  modal(
+  plotDialog(
     'Axis settings',
     form(
       field('Panel name', axisName),
@@ -277,7 +283,10 @@ export function editAxis(model, axis, save) {
       ),
     ),
     {
-      accept: () => {
+      axis,
+      save: (config) => save(config, axisName.value.trim()),
+      preview: (config) => ({ ...axis, config: effectiveConfig(model, { ...axis, config }) }),
+      read: () => {
         const next = { ...c };
         for (const k of ['xmin', 'xmax', 'ymin', 'ymax', 'width', 'height', 'xCm', 'yCm'])
           next[k] = number(input[k].value, v);
@@ -316,7 +325,7 @@ export function editAxis(model, axis, save) {
           shareX: shareX.value,
           shareY: shareY.value,
         });
-        save(next, axisName.value.trim());
+        return next;
       },
     },
   );
@@ -365,7 +374,7 @@ export function editAnchor(axis, mark, save) {
   }
   mode.onchange = refresh;
   refresh();
-  modal(
+  plotDialog(
     mark ? 'Point settings' : 'Exact point',
     form(
       field('Position', mode),
@@ -377,7 +386,10 @@ export function editAnchor(axis, mark, save) {
       details('Label offset', fields(field('Right (pt)', offsetX), field('Up (pt)', offsetY))),
     ),
     {
-      accept: () => {
+      axis,
+      save,
+      preview: itemPreview(axis, 'marks'),
+      read: () => {
         const m = mode.value,
           v = params(axis),
           anchor = m === 'keep' ? structuredClone(a) : { mode: m };
@@ -398,7 +410,7 @@ export function editAnchor(axis, mark, save) {
           anchor.value = value.value.trim();
           if (m === 't') anchor.t = anchor.value;
         }
-        save({
+        return {
           ...mark,
           id: mark?.id || uid(),
           kind: mark?.kind || 'point',
@@ -406,7 +418,7 @@ export function editAnchor(axis, mark, save) {
           text: expandLabelShorthands(label.value.trim()),
           dxPt: number(offsetX.value, v),
           dyPt: number(offsetY.value, v),
-        });
+        };
       },
     },
   );
@@ -443,7 +455,7 @@ export function editConstruction(axis, old, type, startPoints, dragPick, save) {
   }
   choice.onchange = refresh;
   refresh();
-  const box = modal(
+  const box = plotDialog(
     old ? 'Edit construction' : 'Construct by points',
     form(
       field('Construction', choice),
@@ -454,18 +466,21 @@ export function editConstruction(axis, old, type, startPoints, dragPick, save) {
       }),
     ),
     {
-      accept: () => {
+      axis,
+      save,
+      preview: itemPreview(axis, 'curves'),
+      read: () => {
         const pts = pairs.map(([x, y]) => {
           number(x.value, v);
           number(y.value, v);
           return { x: x.value.trim(), y: y.value.trim() };
         });
-        save({
+        return {
           ...old,
           ...constructCurve(choice.value, pts),
           id: old?.id || uid(),
           color: old?.color || 'teal',
-        });
+        };
       },
     },
   );
@@ -521,7 +536,7 @@ export function editRegion(axis, old, seed, save) {
   }
   kind.onchange = refresh;
   refresh();
-  modal(
+  plotDialog(
     'Shaded region',
     form(
       field('Region', kind),
@@ -533,7 +548,10 @@ export function editRegion(axis, old, seed, save) {
       fields(field('Fill', color), field('Opacity (%)', opacity)),
     ),
     {
-      accept: () => {
+      axis,
+      save,
+      preview: itemPreview(axis, 'regions'),
+      read: () => {
         const c = axis.curves.find((c) => c.id === first.value),
           o = axis.curves.find((c) => c.id === second.value);
         if (['under', 'between'].includes(kind.value) && c.kind !== 'function')
@@ -574,7 +592,7 @@ export function editRegion(axis, old, seed, save) {
           r.branch = branch.valueAsNumber - 1;
           r.seed = seed?.seed || old?.seed;
         }
-        save(r);
+        return r;
       },
     },
   );

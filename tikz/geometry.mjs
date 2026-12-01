@@ -58,7 +58,12 @@ export function bounds(o) {
     }
     points = ts.filter((t) => t >= 0 && t <= 1).map((t) => onEdge(o, t));
   } else if (o.type === 'rect' || isEdge(o)) points.push(end(o));
-  else if (o.type === 'label') {
+  else if (o.image) {
+    points = [
+      { x: o.x - o.image.width / 2, y: o.y - o.image.height / 2 },
+      { x: o.x + o.image.width / 2, y: o.y + o.image.height / 2 },
+    ];
+  } else if (o.type === 'label') {
     const w = Math.max(
       0.22,
       (o.text || '').replace(/\\[a-zA-Z]+/g, 'm').replace(/[$^_{}]/g, '').length * 0.16,

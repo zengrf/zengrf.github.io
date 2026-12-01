@@ -156,7 +156,8 @@ h1 { margin: 0; color: #f1dfba; font: 600 clamp(26px, 2.6vw, 38px)/1 var(--displ
 .action-results, .file-list, .document-list { display: grid; gap: 2px; padding: 0 10px 10px; }
 .action-results button, .file-item, .document-list button { width: 100%; min-height: 35px; justify-content: flex-start; padding: 7px 9px; text-align: left; }
 .action-results button:hover, .file-item:hover, .document-list button:hover, .action-results button:focus { background: var(--selected); border-color: #cda68d; }
-.file-dialog { width: min(350px, calc(100vw - 24px)); }
+/* Loading local drafts must keep the file commands under the pointer. */
+.file-dialog { width: min(350px, calc(100vw - 24px)); margin-block-start: max(12px, calc((100dvh - min(76dvh, 610px)) / 2)); }
 .file-list { padding-top: 8px; }
 .document-list:not(:empty) { border-top: 1px solid var(--rule); padding-top: 8px; }
 .document-list:empty, .action-results:empty { display: none; }
@@ -356,3 +357,30 @@ h1 { margin: 0; color: #f1dfba; font: 600 clamp(26px, 2.6vw, 38px)/1 var(--displ
 @media(max-width:500px){ .canvas-controls:has(select:not([hidden])) { flex-wrap:wrap; } }
 
 #source-panel > select { width: 100%; padding: 6px 10px; border: 0; border-bottom: 1px solid var(--rule); background: var(--field); color: var(--ink); }
+
+.ins-color-state { display: grid; position: relative; }
+.ins-color-state input, .ins-color-state > span { grid-area: 1 / 1; }
+.ins-color-state > span {
+  pointer-events: none;
+  align-self: center;
+  justify-self: center;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--field);
+  color: var(--ink);
+  font: 12px var(--sans);
+}
+
+.style-gallery { display: grid; gap: 5px; }
+.style-gallery .style-tile { display: flex; align-items: center; gap: 10px; text-align: left; }
+.style-tile svg { width: 86px; height: 36px; flex: none; }
+.shared-style-preview { display: grid; place-items: center; border: 1px solid var(--rule); background: var(--sheet); }
+.shared-style-preview svg { width: min(225px, 100%); height: 78px; }
+.shared-style-tone { display: flex; align-items: center; gap: 5px; }
+.shared-style-tone .field { flex: 1; }
+.shared-style-tone input[type='color'] { width: 36px; padding: 3px; }
+.shared-style-opacity { display: flex; align-items: center; gap: 6px; }
+.shared-style-opacity input { min-width: 0; flex: 1; }
+.shared-style-opacity output { min-width: 34px; text-align: right; }
+
+.asset-thumbnail { inline-size: 3.25rem; block-size: 2.5rem; object-fit: contain; background: var(--paper, #fffdf8); border: 1px solid #ccbfae; border-radius: 3px; }

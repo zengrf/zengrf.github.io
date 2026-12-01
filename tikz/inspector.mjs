@@ -1,10 +1,12 @@
 import { el, button, field, numberField, choice } from './dom.mjs';
 import { translate } from './geometry.mjs';
+import { resizeImage } from './picture-image.mjs';
 
 export function drawInspector(root, doc, ids, api) {
   const selected = doc.objects.filter((obj) => ids.includes(obj.id)),
     one = selected.length === 1 ? selected[0] : null;
   const parts = [];
+  const objectsOpen = root.querySelector('[data-object-list]')?.open ?? false;
   const section = (name, ...content) =>
     el('section', { class: 'ins-section' }, el('h3', {}, name), ...content);
   const actions = (pairs, options) =>
@@ -66,7 +68,9 @@ export function drawInspector(root, doc, ids, api) {
           update((o) => translate(o, { x: k === 'x' ? value - o.x : 0, y: k === 'y' ? value - o.y : 0 })),
         ),
       );
-    parts.push(section(one.name || one.type[0].toUpperCase() + one.type.slice(1), position));
+    parts.push(
+      section(one.image?.file || one.name || one.type[0].toUpperCase() + one.type.slice(1), position),
+    );
     const sizes = el('div', { class: 'fields' });
     for (const [key, label] of [
       ['r', 'Radius'],
@@ -90,7 +94,13 @@ export function drawInspector(root, doc, ids, api) {
         );
     }
     if (sizes.childNodes.length) parts.push(sizes);
-    parts.push(button(one.text ? 'Edit label' : 'Add label', () => api.edit(one.id)));
+    if (one.image) {
+      parts.push(
+        numberField('Image width (cm)', one.image.width, (v) => update((o) => resizeImage(o, v)), {
+          min: 0.01,
+        }),
+      );
+    } else parts.push(button(one.text ? 'Edit label' : 'Add label', () => api.edit(one.id)));
     if (['line', 'arrow', 'curve'].includes(one.type)) {
       if (one.text)
         parts.push(
@@ -103,19 +113,41 @@ export function drawInspector(root, doc, ids, api) {
       parts.push(actions([['Reverse direction', 'reverse']]));
     }
   }
-  if (selected.length) {
-    const colorValue = (value) => (/^#[0-9a-f]{6}$/i.test(value || '') ? value : '#4a3426');
-    const stroke = el('input', { type: 'color', value: colorValue(selected[0].stroke) }),
-      fill = el('input', { type: 'color', value: colorValue(selected[0].fill) });
-    stroke.onchange = () => update((o) => (o.stroke = stroke.value));
-    fill.onchange = () => update((o) => (o.fill = fill.value));
-    const dash = el('input', { type: 'checkbox', checked: !!selected[0].dashed });
-    dash.onchange = () => update((o) => (o.dashed = dash.checked));
+  const styled = selected.filter((o) => !o.image);
+  if (styled.length) {
+    const appearance = (fn) =>
+      update((o) => {
+        if (!o.image) fn(o);
+      });
+    const colorValue = (value) => (/^#[0-9a-f]{6}$/i.test(value || '') ? value : '#000000');
+    const stroke = el('input', { type: 'color', value: colorValue(styled[0].stroke) }),
+      fill = el('input', { type: 'color', value: colorValue(styled[0].fill) });
+    stroke.onchange = () => appearance((o) => (o.stroke = stroke.value));
+    fill.onchange = () => appearance((o) => (o.fill = fill.value));
+    function colorField(name, input, key) {
+      const control = field(name, input);
+      const values = new Set(styled.map((o) => o[key] || (key === 'fill' ? 'none' : '#000000')));
+      if (values.size > 1 || values.has('none')) {
+        const description = values.size > 1 ? 'Mixed' : 'None';
+        input.setAttribute('aria-description', description);
+        const chip = el('span', { class: 'ins-color-state' });
+        input.replaceWith(chip);
+        chip.append(input, el('span', { 'aria-hidden': 'true' }, description));
+      }
+      return control;
+    }
+    const dash = el('input', { type: 'checkbox', checked: !!styled[0].dashed });
+    dash.onchange = () => appearance((o) => (o.dashed = dash.checked));
     parts.push(
       section(
         'Appearance',
-        el('div', { class: 'fields' }, field('Stroke', stroke), field('Fill', fill)),
-        numberField('Line weight (pt)', selected[0].width ?? 0.4, (v) => update((o) => (o.width = v)), {
+        el(
+          'div',
+          { class: 'fields' },
+          colorField('Stroke', stroke, 'stroke'),
+          colorField('Fill', fill, 'fill'),
+        ),
+        numberField('Line weight (pt)', styled[0].width ?? 0.4, (v) => appearance((o) => (o.width = v)), {
           min: 0.01,
           max: 60,
         }),
@@ -123,10 +155,12 @@ export function drawInspector(root, doc, ids, api) {
           'div',
           { class: 'field-actions' },
           field('Dashed', dash),
-          button('Clear fill', () => update((o) => (o.fill = 'none'))),
+          button('Clear fill', () => appearance((o) => (o.fill = 'none'))),
         ),
       ),
     );
+  }
+  if (selected.length) {
     const align = el(
       'select',
       { 'aria-label': 'Align relative to' },
@@ -134,7 +168,11 @@ export function drawInspector(root, doc, ids, api) {
         el('option', { value: v }, ['Selection', 'Last selected object', 'Page'][i]),
       ),
     );
-    align.onchange = () => api.markKey(align.value === 'key');
+    align.value = root.dataset.alignReference || 'selection';
+    align.onchange = () => {
+      root.dataset.alignReference = align.value;
+      api.markKey(align.value === 'key');
+    };
     parts.push(
       section(
         'Layout',
@@ -190,7 +228,8 @@ export function drawInspector(root, doc, ids, api) {
         'Insert',
         actions([
           ['Commutative diagram', 'insert-diagram'],
-          ['Plot', 'plot'],
+          ['Existing figure…', 'insert-figure'],
+          ['Plot', 'insert-plot'],
         ]),
       ),
     );
@@ -198,12 +237,13 @@ export function drawInspector(root, doc, ids, api) {
   if (doc.objects.length) {
     const list = el(
       'details',
-      { class: 'object-list' },
+      { class: 'object-list', 'data-object-list': '' },
       el('summary', {}, 'Objects (' + doc.objects.length + ')'),
     );
+    list.open = objectsOpen;
     for (const [i, o] of doc.objects.entries())
       list.append(
-        button((o.name || o.text || o.type) + ' · ' + (i + 1), () => api.select([o.id]), {
+        button((o.image?.file || o.name || o.text || o.type) + ' · ' + (i + 1), () => api.select([o.id]), {
           'aria-pressed': String(ids.includes(o.id)),
         }),
       );

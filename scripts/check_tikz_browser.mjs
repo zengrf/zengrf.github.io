@@ -177,12 +177,17 @@ try {
   const click = (action) =>
     evaluate('document.querySelector(' + JSON.stringify('[data-action="' + action + '"]') + ').click()');
   const download = async (action, extension) => {
-    const existing = new Set(await readdir(downloads));
+    const modified = async (name) => (await stat(path.join(downloads, name))).mtimeMs;
+    const existing = new Map(
+      await Promise.all((await readdir(downloads)).map(async (name) => [name, await modified(name)])),
+    );
     await click('file');
     await click(action);
-    const name = await waitFor(extension + ' download', async () =>
-      (await readdir(downloads)).find((name) => name.endsWith(extension) && !existing.has(name)),
-    );
+    const name = await waitFor(extension + ' download', async () => {
+      for (const name of await readdir(downloads)) {
+        if (name.endsWith(extension) && existing.get(name) !== (await modified(name))) return name;
+      }
+    });
     return path.join(downloads, name);
   };
   await page('Page.enable');
@@ -400,12 +405,10 @@ try {
   await click('examples');
   await buttonByText('dialog[open] button', 'Nodal cubic');
   await checkPage(
-    'native nodal cubic compiled',
-    "document.querySelector('#document-title').value==='Nodal cubic' && document.querySelector('.compiled-figure img') && document.querySelector('.compiled-board').dataset.stale==='false'",
+    'native nodal cubic opened on its canvas',
+    "document.querySelector('#document-title').value==='Nodal cubic' && !!document.querySelector('.pw svg[role=application]')",
   );
   const nativeNodal = await currentSource();
-  await buttonByText('.compiled-tools button', 'Edit plot');
-  await checkPage('plane plot workspace', '!!document.querySelector(\'.pw svg[aria-label="Plot canvas"]\')');
   async function chooseParametric() {
     const { readPlot } = await import('./plot-model.mjs');
     const model = readPlot(document.querySelector('#source').value);
@@ -652,6 +655,126 @@ try {
   assert.deepEqual(await evaluate('pageErrors'), []);
   console.log(
     'PASS Inspector Insert → Commutative diagram, pointer drawing and native edits, mobile canvas, existing source and undo/redo',
+  );
+  async function openFigurePicker() {
+    await click('file');
+    await click('insert-figure');
+    await checkPage('figure picker', "!!document.querySelector('dialog.figure-picker[open]')");
+  }
+  const plotFigure = String.raw`\begin{tikzpicture}\begin{axis}\addplot {x^2};\end{axis}\end{tikzpicture}`;
+  const drawing = String.raw`\begin{tikzpicture}\draw (0,0) circle (2);\end{tikzpicture}`;
+  await click('file');
+  await click('new');
+  await checkPage('empty destination', "!document.querySelector('#empty-state').hidden");
+  const emptySource = await currentSource();
+  await openFigurePicker();
+  await buttonByText('.fp-tabs button', 'Paste TeX');
+  await evaluate(
+    `const input=document.querySelector('.figure-picker textarea');input.value=` +
+      JSON.stringify(drawing + '\n' + plotFigure) +
+      ";input.dispatchEvent(new Event('input',{bubbles:true}))",
+  );
+  await checkPage('two candidates', "document.querySelectorAll('.fp-nav option').length===2");
+  await evaluate('document.querySelector(\'[aria-label="Next figure"]\').click()');
+  await checkPage('preview of the selected plot', "document.querySelector('.fp-stage img')?.naturalWidth>0");
+  await buttonByText('.figure-picker button', 'Insert figure');
+  await checkPage(
+    'inserted plot on its canvas',
+    "!!document.querySelector('.pw') && !document.querySelector('dialog[open]')",
+  );
+  const firstPlotSource = await currentSource();
+  assert.ok(firstPlotSource.includes('{x^2}') && !firstPlotSource.includes('circle (2)'));
+  await click('undo');
+  await checkPage(
+    'undo insertion restores empty canvas',
+    "!document.querySelector('.pw') && !document.querySelector('#empty-state').hidden",
+  );
+  assert.equal(await currentSource(), emptySource);
+  await click('redo');
+  await checkPage('redo returns to inserted plot', "!!document.querySelector('.pw')");
+  await buttonByText('.pw-bar button', 'Done');
+  await click('inspector');
+  await buttonByText('#inspector button', 'Plot');
+  await checkPage(
+    'insert plot opens the new second axis',
+    'document.querySelector(\'.pw select[aria-label="Active plot panel"]\')?.selectedIndex===1',
+  );
+  assert.equal((await currentSource()).match(/\\begin\{axis\}/g).length, 2);
+  await click('undo');
+  assert.equal(await currentSource(), firstPlotSource);
+  await click('redo');
+  await checkPage(
+    'redo opens second panel',
+    'document.querySelector(\'.pw select[aria-label="Active plot panel"]\')?.selectedIndex===1',
+  );
+
+  await click('file');
+  await click('examples');
+  await buttonByText('dialog[open] button', 'Tangent circles');
+  await checkPage(
+    'geometry for placing image',
+    "document.querySelector('#document-title').value==='Tangent circles' && !document.querySelector('dialog[open]')",
+  );
+  const geometrySource = await currentSource();
+  await openFigurePicker();
+  await buttonByText('.figure-picker button', 'Cancel');
+  assert.equal(await currentSource(), geometrySource);
+
+  // Exercise the public paste path, preserving the original bytes through a portable project.
+  await evaluate(`(async()=>{
+    const canvas=document.createElement('canvas');canvas.width=24;canvas.height=12;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#c95831';ctx.fillRect(0,0,24,12);
+    const file=new File([await new Promise(resolve=>canvas.toBlob(resolve))],'reference.png',{type:'image/png'});
+    window.figureImageBytes=Array.from(new Uint8Array(await file.arrayBuffer()));
+    const clipboardData=new DataTransfer(); clipboardData.items.add(file);
+    document.querySelector('#canvas').dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+  })()`);
+  await checkPage(
+    'image preview and join current drawing',
+    "document.querySelector('.fp-stage img')?.naturalWidth===24 && !document.querySelector('.fp-placement').hidden",
+  );
+  await buttonByText('.figure-picker button', 'Insert figure');
+  await checkPage(
+    'image visible and focused',
+    "document.querySelector('#canvas image[aria-label^=reference]') && document.activeElement.id==='canvas'",
+  );
+  const imageSource = await currentSource();
+  assert.match(imageSource, /\\includegraphics\[width=6cm\]\{reference.png\}/);
+  assert.equal(imageSource.match(/\\begin\{tikzpicture\}/g).length, 1);
+  await click('inspector');
+  await evaluate(
+    `const width=[...document.querySelectorAll('#inspector label')].find(l=>l.textContent.includes('Image width')).querySelector('input');width.value='3';width.dispatchEvent(new Event('change',{bubbles:true}))`,
+  );
+  await checkPage(
+    'resized native image',
+    "document.querySelector('#source').value.includes('width=3cm') && Math.abs(Number(document.querySelector('#canvas image[aria-label^=reference]').getAttribute('width')) - 3*96/2.54)<.01",
+  );
+  const resized = await currentSource();
+  const imageSvg = await readFile(await download('export-svg', '.svg'), 'utf8');
+  assert.match(imageSvg, /data:image\/png;base64,/);
+  const imagePdf = await readFile(await download('export-pdf', '.pdf'));
+  assert.match(imagePdf.toString('latin1'), /\/Subtype\s*\/Image\b/);
+  const imageZip = await download('save-project', '.zip');
+  const { readProject } = await import('../tikz/documents.mjs');
+  const portable = readProject(new Uint8Array(await readFile(imageZip)));
+  assert.equal(portable.source, resized);
+  assert.deepEqual(Array.from(portable.assets['reference.png']), await evaluate('window.figureImageBytes'));
+  await click('undo');
+  assert.equal(await currentSource(), imageSource);
+  await click('undo');
+  assert.equal(await currentSource(), geometrySource);
+  await checkPage(
+    'undo removes placed image',
+    "!document.querySelector('#canvas image[aria-label^=reference]')",
+  );
+  await click('redo');
+  await checkPage(
+    'redo restores rendered image',
+    "!!document.querySelector('#canvas image[aria-label^=reference]')",
+  );
+  assert.deepEqual(await evaluate('pageErrors'), []);
+  console.log(
+    'PASS visual picker selection, exact insertion and undo, second plot routing, image paste, resize and byte-exact project export',
   );
 } catch (error) {
   if (evaluate) {

@@ -30,6 +30,7 @@ function line(g, a, b, attrs = {}) {
 }
 export function handles(o) {
   const h = (kind, x, y) => ({ kind, x, y });
+  if (o.image) return [h('image-size', o.x + o.image.width / 2, o.y - o.image.height / 2)];
   if (isEdge(o)) {
     const result = [h('start', o.x, o.y), h('end', o.x2, o.y2)];
     if (o.type === 'curve') result.push(h('c1', o.c1x, o.c1y), h('c2', o.c2x, o.c2y));

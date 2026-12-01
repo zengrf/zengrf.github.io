@@ -90,7 +90,15 @@ export function preambleEnd(text, inputs = new Map()) {
     definecolor: 3,
     colorlet: 2,
     tikzset: 1,
+    tikzstyle: 1,
+    tikzcdset: 1,
     pgfplotsset: 1,
+    pgfkeys: 1,
+    graphicspath: 1,
+    DeclareGraphicsExtensions: 1,
+    DeclareRobustCommand: 2,
+    newenvironment: 3,
+    renewenvironment: 3,
     pgfmathsetmacro: 2,
     DeclareMathOperator: 2,
     newcommand: 2,
@@ -102,7 +110,7 @@ export function preambleEnd(text, inputs = new Map()) {
     const first = /^\s*/.exec(text.slice(at))[0].length + at;
     const m = /^\\([A-Za-z@]+)\*?/.exec(text.slice(first));
     if (!m) return first;
-    if (/^(?:def|edef|gdef)$/.test(m[1])) {
+    if (/^(?:def|edef|gdef|xdef)$/.test(m[1])) {
       const open = text.indexOf('{', first + m[0].length);
       if (open < 0) return first;
       at = groupEnd(text, open);
@@ -131,6 +139,11 @@ export function preambleEnd(text, inputs = new Map()) {
         i += cmd[0].length;
         args++;
       } else return first;
+    }
+    if (m[1] === 'tikzstyle') {
+      const setting = /^\s*=?\s*(?=\[)/.exec(text.slice(i));
+      if (!setting) return first;
+      i = groupEnd(text, i + setting[0].length);
     }
     at = i;
   }
@@ -226,7 +239,7 @@ function mathPackageLines(body, preamble, assets) {
 
 // A copied fragment belongs in the body of the recipient's paper. A complete
 // document can carry any missing standard math packages in its own preamble.
-function documentLayout(text) {
+export function documentLayout(text) {
   const tokens =
     /\\(begin|end)\s*\{([\w*-]+)\}|\\(usepackage|RequirePackage|usetikzlibrary)\s*(?:\[[^\]]*\]\s*)?\{([^{}]+)\}|\\[A-Za-z@]+|\\[\s\S]|[{}]/g;
   let depth = 0,

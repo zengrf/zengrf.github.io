@@ -1,3 +1,4 @@
+import { resizeImage } from './picture-image.mjs';
 import {
   add,
   sub,
@@ -141,6 +142,8 @@ function makeObject(tool, a, b, id = uid('obj')) {
 function touches(o, p, tol) {
   if (o.unresolved) return false;
   const b = bounds(o);
+  if (o.image)
+    return p.x >= b.left - tol && p.x <= b.right + tol && p.y >= b.bottom - tol && p.y <= b.top + tol;
   let labelBounds = null;
   if (o.text) {
     const q = labelPosition(o),
@@ -464,6 +467,9 @@ export function createCanvas(svg, callbacks = {}) {
         o.x2 = p.x;
         o.y2 = p.y;
       }
+    } else if (h === 'image-size') {
+      const ratio = o.image.height / o.image.width;
+      resizeImage(o, Math.max(0.01, (2 * (p.x - o.x + (o.y - p.y) * ratio)) / (1 + ratio * ratio)));
     } else if (h === 'radius') o.r = Math.max(0.005, distance(o, p));
     else if (h === 'rx') o.rx = Math.max(0.005, Math.abs(p.x - o.x));
     else if (h === 'ry') o.ry = Math.max(0.005, Math.abs(p.y - o.y));

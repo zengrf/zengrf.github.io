@@ -138,7 +138,7 @@ function toCss(v) {
   }
   return null;
 }
-function toTexColor(color) {
+export function toTexColor(color) {
   if (!color || color === 'none') return 'none';
   if (PALETTE[color]) return color;
   const hex = color.match(/^#([a-f\d]{3}|[a-f\d]{6})$/i);
@@ -148,7 +148,7 @@ function toTexColor(color) {
   const name = Object.keys(PALETTE).find((k) => PALETTE[k].slice(1) === full.toLowerCase());
   return name || `{rgb,255:red,${channels[0]};green,${channels[1]};blue,${channels[2]}}`;
 }
-function styleOf(command, options) {
+export function styleOf(command, options) {
   const style = {
     stroke: command === 'fill' ? 'none' : '#000000',
     fill: ['fill', 'filldraw'].includes(command) ? '#000000' : 'none',
@@ -164,6 +164,7 @@ function styleOf(command, options) {
       const length = cm(value);
       if (Number.isFinite(length)) style.width = length / FACTORS.pt;
     } else if (k.includes('dashed') || k.includes('dotted')) style.dashed = true;
+    else if (k === 'solid') style.dashed = false;
     else if (k === 'opacity' && Number.isFinite(Number(value))) style.opacity = Number(value);
     else if (k === 'draw') style.stroke = toCss(value) || '#000000';
     else if (k === 'fill') style.fill = toCss(value) || '#000000';

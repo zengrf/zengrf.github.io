@@ -1,3 +1,4 @@
+import { plotDialog, itemPreview } from './plot-preview.mjs';
 import { expandLabelShorthands } from './math-shorthand.mjs';
 import { attachShorthandInput } from './shorthand-ui.mjs';
 import { el, field, button, modal } from './dom.mjs';
@@ -73,7 +74,7 @@ export function editData(axis, old, save) {
       if (!f) return;
       if (f.size > 2_000_000) throw new Error('Choose a file smaller than 2 MB.');
       input.value = await f.text();
-      update();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
     } catch (e) {
       feedback.textContent = e.message;
     }
@@ -85,7 +86,7 @@ export function editData(axis, old, save) {
     ],
     old?.style === 'line' ? 'line' : 'points',
   );
-  modal(
+  plotDialog(
     old ? 'Edit measurements' : 'Import measurements',
     form(
       field('Table', input),
@@ -96,7 +97,10 @@ export function editData(axis, old, save) {
       field('Display', display),
     ),
     {
-      accept: () => {
+      axis,
+      save,
+      preview: itemPreview(axis, 'curves'),
+      read: () => {
         if (!table) throw new Error(feedback.textContent || 'Paste a table or choose a CSV file.');
         const points = table.rows.map((r, i) => {
           const p = {};
@@ -109,7 +113,7 @@ export function editData(axis, old, save) {
           }
           return p;
         });
-        save({
+        return {
           ...old,
           id: old?.id || uid(),
           kind: 'data',
@@ -117,12 +121,12 @@ export function editData(axis, old, save) {
           color: old?.color || 'blue',
           label: expandLabelShorthands(label.value.trim()),
           style: display.value,
-        });
+        };
       },
     },
   );
 }
-export function fitDialog(curve, save) {
+export function fitDialog(axis, curve, save) {
   const options = [
     ['linear', 'Linear regression'],
     ['quadratic', 'Quadratic regression'],
@@ -175,10 +179,13 @@ export function fitDialog(curve, save) {
   }
   type.onchange = preview;
   preview();
-  modal('Fit or interpolate', form(field('Method', type), result, field('Legend entry', label)), {
-    accept: () => {
+  plotDialog('Fit or interpolate', form(field('Method', type), result, field('Legend entry', label)), {
+    axis,
+    save,
+    preview: itemPreview(axis, 'curves'),
+    read: () => {
       if (!candidate) throw new Error(error || 'Fit unavailable.');
-      save({ ...candidate, id: uid(), label: expandLabelShorthands(label.value.trim()) });
+      return { ...candidate, id: uid(), label: expandLabelShorthands(label.value.trim()) };
     },
   });
 }
@@ -331,11 +338,14 @@ export function familyDialog(axis, curve, save) {
   );
   const values = text(String(axis.parameters[0].value), { placeholder: '−1, 0, 1' });
   parameter.onchange = () => (values.value = axis.parameters.find((p) => p.name === parameter.value).value);
-  modal(
+  plotDialog(
     'Freeze family members',
     form(field('Parameter', parameter), field('Values, separated by commas', values)),
     {
-      accept: () => {
+      axis,
+      save,
+      preview: itemPreview(axis, 'curves'),
+      read: () => {
         const v = values.value.split(',').map((s) => number(s, params(axis)));
         if (!v.length || v.length > 32) throw new Error('Choose between 1 and 32 values.');
         const name = parameter.value,
@@ -344,19 +354,17 @@ export function familyDialog(axis, curve, save) {
         if (!keys.some((k) => new RegExp('\\b' + name + '\\b').test(curve[k])))
           throw new Error('The selected curve does not use ' + name + '.');
         const palette = ['blue', 'brown', 'violet', 'teal', 'red', 'green'];
-        save(
-          v.map((value, i) => {
-            const c = {
-              ...structuredClone(curve),
-              id: uid(),
-              label: name + ' = ' + value,
-              color: palette[i % palette.length],
-            };
-            for (const key of keys) c[key] = c[key].replace(expr, '(' + value + ')');
-            delete c.construction;
-            return c;
-          }),
-        );
+        return v.map((value, i) => {
+          const c = {
+            ...structuredClone(curve),
+            id: uid(),
+            label: name + ' = ' + value,
+            color: palette[i % palette.length],
+          };
+          for (const key of keys) c[key] = c[key].replace(expr, '(' + value + ')');
+          delete c.construction;
+          return c;
+        });
       },
     },
   );
