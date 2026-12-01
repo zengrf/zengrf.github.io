@@ -3,6 +3,8 @@ import {
   bounds,
   center,
   labelPosition,
+  anchors,
+  presetHit,
   distance,
   dot,
   sub,
@@ -11,7 +13,7 @@ import {
   pointTangents,
   resolveRelations,
 } from '../tikz/geometry.mjs';
-import { copyObjects } from '../tikz/canvas.mjs';
+import { copyObjects, presetAt } from '../tikz/canvas.mjs';
 import { snapTranslation, pointCandidates } from '../tikz/snapping.mjs';
 import { normalizeGrid, nearestGridVertex, visibleGrid } from '../tikz/grid.mjs';
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
@@ -194,6 +196,41 @@ assert.equal(visibleGrid(hex, 3), false);
 assert.equal(visibleGrid(hex, 40), true);
 assert.equal(visibleGrid({ ...hex, enabled: false }, 40), false);
 assert.deepEqual(normalizeGrid({shape: '__proto__', spacingMm: NaN}), normalizeGrid());
+count++;
+const diamond = presetAt('diamond', { x: 1, y: 2 }, 4);
+assert.deepEqual(center(diamond), {x:1,y:2});
+assert.ok(presetHit(diamond, {x:1,y:2}, 0.001));
+assert.equal(presetHit(diamond, {x:-0.9,y:0.1}, 0.001), false);
+assert.equal(presetAt('circle').type, 'circle');
+assert.equal(presetAt('ellipse').type, 'ellipse');
+assert.equal(presetAt('rect').type, 'rect');
+count++;
+
+const ring = presetAt('ring', {x:0,y:0}, 2);
+assert.equal(presetHit(ring, {x:0,y:0}, 0.001), false);
+assert.ok(presetHit(ring, {x:0.8,y:0}, 0.001));
+const across = {type:'line', x:-2,y:0,x2:2,y2:0};
+const crossings = intersections(ring,across).map(p=>p.x).sort((a,b)=>a-b);
+assert.equal(crossings.length,4);
+[-1,-0.59,0.59,1].forEach((x,i)=>near(crossings[i],x));
+count++;
+
+const gate = presetAt('or-gate', {x:0,y:0}, 4);
+const west = anchors(gate).find(a=>a.kind==='west');
+assert.ok(west.x>gate.x && west.x<0);
+const attached = {id:'wire',type:'arrow',x:0,y:0,x2:5,y2:2,startRef:west.ref};
+gate.x+=2; gate.x2+=2;
+resolveRelations([gate,attached]);
+near(attached.x,west.x+2);
+near(attached.y,west.y);
+count++;
+
+const [gateCopy] = copyObjects([gate], [gate]);
+assert.equal(gateCopy.preset, 'or-gate');
+assert.notEqual(gate.id,gateCopy.id);
+near(gateCopy.x2,gate.x2+0.3);
+assert.deepEqual(copyObjects([{...gate,preset:'missing-shape'}],[]), []);
+assert.deepEqual(copyObjects([null],[]), []);
 count++;
 console.log(
   `PASS: ${count} geometry cases including tangent degeneracies, dependency recovery, anchors, and equal-spacing snaps.`,

@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="./plot-workspace.css">
   <link rel="stylesheet" href="./diagram-workspace.css">
   <link rel="stylesheet" href="./figure-picker.css">
+  <link rel="stylesheet" href="./shape-picker.css">
   <script defer src="./offline.js"></script>
   <script type="module" src="./app.mjs"></script>
 </head>
@@ -35,6 +36,7 @@
     <symbol id="i-point" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/></symbol>
     <symbol id="i-line" viewBox="0 0 24 24"><path d="m6 18 12-12"/><circle cx="4.5" cy="19.5" r="1.5"/><circle cx="19.5" cy="4.5" r="1.5"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m4 20 15-15M11 5h8v8"/></symbol>
+    <symbol id="i-shapes" viewBox="0 0 24 24"><path d="m10 3 6 5-6 5-6-5z"/><path d="M16 9h5v11h-9v-6"/><circle cx="6.5" cy="16.5" r="4"/></symbol>
     <symbol id="i-rect" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14"/></symbol>
     <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
     <symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6"/></symbol>
@@ -91,9 +93,13 @@
             <button type="button" class="tool" data-tool="arrow" aria-label="Arrow" title="Arrow" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-arrow"></use></svg><span>Arrow</span></button>
             <button type="button" class="tool" data-tool="curve" aria-label="Curve" title="Curve" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-curve"></use></svg><span>Curve</span></button>
             <button type="button" class="tool" data-tool="path" aria-label="Path" title="Path" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-path"></use></svg><span>Path</span></button></div>
-          <div class="tool-group"><button type="button" class="tool" data-tool="rect" aria-label="Rectangle" title="Rectangle" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-rect"></use></svg><span>Rectangle</span></button>
-            <button type="button" class="tool" data-tool="circle" aria-label="Circle" title="Circle" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-circle"></use></svg><span>Circle</span></button>
-            <button type="button" class="tool" data-tool="ellipse" aria-label="Ellipse" title="Ellipse" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ellipse"></use></svg><span>Ellipse</span></button></div>
+          <div class="tool-group">
+            <button type="button" id="shape-tool" class="tool shape-tool" data-action="shapes" aria-label="Shapes" title="Shape presets (S)" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="S">
+              <svg class="icon shape-glyph" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#i-shapes"></use></svg>
+              <svg class="shape-caret" aria-hidden="true" focusable="false" viewBox="0 0 8 6"><path d="m1 5 3-3 3 3"/></svg>
+              <span>Shapes</span>
+            </button>
+          </div>
           <div class="tool-group"><button type="button" class="tool" data-tool="label" aria-label="Math label" title="Math label" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-label"></use></svg><span>Math label</span></button></div>
           <div class="tool-group"><button type="button" class="tool" data-action="diagram" aria-label="Diagram workspace" title="Diagram workspace"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-diagram"></use></svg><span>Diagram</span></button><button type="button" class="tool" data-action="plot" aria-label="Plot workspace" title="Plot workspace"><svg class="icon" aria-hidden="true"><use href="#i-plot"></use></svg><span>Plot</span></button></div>
         </div>

@@ -1,3 +1,5 @@
+import { presetCommands, presetContours } from './shape-presets.mjs';
+
 // Geometry uses centimetres in TikZ coordinates (positive y points upwards).
 const EPS = 1e-9;
 export const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
@@ -57,7 +59,7 @@ export function bounds(o) {
       }
     }
     points = ts.filter((t) => t >= 0 && t <= 1).map((t) => onEdge(o, t));
-  } else if (o.type === 'rect' || isEdge(o)) points.push(end(o));
+  } else if (o.type === 'rect' || o.type === 'preset' || isEdge(o)) points.push(end(o));
   else if (o.image) {
     points = [
       { x: o.x - o.image.width / 2, y: o.y - o.image.height / 2 },
@@ -126,6 +128,83 @@ export function translate(o, delta) {
   if (o.points) o.points = o.points.map((p) => add(p, delta));
   return o;
 }
+// Use the same lines and cubic Béziers as the exported TikZ. Intersections
+// and attachment positions must remain stable at every drawing zoom.
+const edgeCache = new WeakMap();
+function presetEdges(o) {
+  const old = edgeCache.get(o);
+  if (old && old.id === o.preset && old.x === o.x && old.y === o.y && old.x2 === o.x2 && old.y2 === o.y2)
+    return old.edges;
+  const edges = [];
+  let first, last;
+  for (const [op, ...n] of presetCommands(o.preset, o.x, o.y, o.x2, o.y2)) {
+    const next = op === 'Z' ? first : { x: n.at(-2), y: n.at(-1) };
+    if (op === 'M') first = next;
+    else if (op === 'C')
+      edges.push({
+        type: 'curve',
+        ...last,
+        c1x: n[0],
+        c1y: n[1],
+        c2x: n[2],
+        c2y: n[3],
+        x2: next.x,
+        y2: next.y,
+      });
+    else if (distance(last, next) > EPS) edges.push({ type: 'line', ...last, x2: next.x, y2: next.y });
+    last = next;
+  }
+  edgeCache.set(o, { id: o.preset, x: o.x, y: o.y, x2: o.x2, y2: o.y2, edges });
+  return edges;
+}
+
+const presetPorts = new Map();
+function portsFor(id) {
+  if (presetPorts.has(id)) return presetPorts.get(id);
+  const edges = presetEdges({ preset: id, x: 0, y: 0, x2: 1, y2: 1 });
+  const ports = [];
+  for (const [name, dx, dy] of [
+    ['east', 1, 0],
+    ['west', -1, 0],
+    ['north', 0, 1],
+    ['south', 0, -1],
+  ]) {
+    const ray = { type: 'line', x: 0.5, y: 0.5, x2: 0.5 + 2 * dx, y2: 0.5 + 2 * dy };
+    const hits = edges.flatMap((edge) => intersections(ray, edge));
+    if (hits.length) {
+      const p = hits.reduce((best, p) => (distance(ray, p) > distance(ray, best) ? p : best));
+      ports.push({ name, ...p });
+    }
+  }
+  let index = 0;
+  for (const edge of edges) {
+    for (const p of [start(edge), end(edge)]) {
+      if (!ports.some((q) => distance(p, q) < 1e-7)) ports.push({ name: 'vertex-' + index++, ...p });
+    }
+  }
+  presetPorts.set(id, ports);
+  return ports;
+}
+
+export function presetHit(o, p, tolerance) {
+  const size = Math.max(Math.abs(o.x2 - o.x), Math.abs(o.y2 - o.y));
+  const steps = Math.min(96, Math.max(10, Math.ceil(Math.sqrt(size / Math.max(1e-6, tolerance)))));
+  const contours = presetContours(o.preset, o.x, o.y, o.x2, o.y2, steps);
+  let winding = 0;
+  for (const points of contours) {
+    const closed = points.length > 2 && distance(points[0], points.at(-1)) < EPS;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i];
+      if (distance(p, projected(p, a, b)) <= tolerance) return true;
+      if (!closed) continue;
+      const side = cross(sub(b, a), sub(p, a));
+      if (a.y <= p.y && b.y > p.y && side > 0) winding++;
+      else if (a.y > p.y && b.y <= p.y && side < 0) winding--;
+    }
+  }
+  return winding !== 0;
+}
 export function anchors(o) {
   const b = bounds(o),
     c = { x: b.x, y: b.y };
@@ -135,6 +214,11 @@ export function anchors(o) {
   if (o.type === 'path') return (o.points || []).map((p, i) => anchor('vertex-' + i, p));
   const result = [anchor('center', c)];
   if (o.type === 'point' || o.type === 'label') return result;
+  if (o.type === 'preset') {
+    for (const p of portsFor(o.preset))
+      result.push(anchor(p.name, { x: b.left + p.x * b.width, y: b.bottom + p.y * b.height }));
+    return result;
+  }
   for (const [k, p] of [
     ['east', { x: b.right, y: c.y }],
     ['west', { x: b.left, y: c.y }],
@@ -317,6 +401,12 @@ function bezierIntersections(curve, other) {
   return found;
 }
 export function intersections(a, b) {
+  if (a.type === 'preset' || b.type === 'preset') {
+    const shape = a.type === 'preset' ? a : b;
+    const other = a.type === 'preset' ? b : a;
+    const hits = presetEdges(shape).flatMap((edge) => intersections(edge, other));
+    return hits.filter((p, i) => hits.findIndex((q) => distance(p, q) < 1e-7) === i);
+  }
   if (a.type === 'curve' || b.type === 'curve')
     return a.type === 'curve' ? bezierIntersections(a, b) : bezierIntersections(b, a);
   const conic = (o) => o.type === 'circle' || o.type === 'ellipse';

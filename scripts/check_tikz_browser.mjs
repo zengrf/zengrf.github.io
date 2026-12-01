@@ -776,6 +776,98 @@ try {
   console.log(
     'PASS visual picker selection, exact insertion and undo, second plot routing, image paste, resize and byte-exact project export',
   );
+
+  const keyPress = async (key, code, vkey) => {
+    for (const type of ['keyDown', 'keyUp'])
+      await page('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vkey });
+  };
+  const searchShape = (name) =>
+    evaluate(
+      "(()=>{const search=document.querySelector('#shape-picker input'); search.value=" +
+        JSON.stringify(name) +
+        "; search.dispatchEvent(new Event('input',{bubbles:true}));search.focus()})()",
+    );
+  const shapeOnCanvas = () =>
+    evaluate(
+      "(async()=>{const {parseTikz}=await import('./source.mjs');return parseTikz(document.querySelector('#source').value).objects.map(({type,preset,text})=>[type,preset,text])})()",
+    );
+  await click('file');
+  await click('new');
+  await checkPage('empty page for the shape gallery', "!document.querySelector('#empty-state').hidden");
+  const blankShapes = await currentSource();
+  await press(await pointAt('#shape-tool'));
+  await checkPage(
+    'full visual shape gallery',
+    "document.querySelectorAll('#shape-picker[open] button[data-preset] svg path').length>=60",
+  );
+  await keyPress('Escape', 'Escape', 27);
+  await checkPage(
+    'cancel restores shape trigger',
+    "!document.querySelector('#shape-picker[open]') && document.activeElement.id==='shape-tool'",
+  );
+  assert.equal(await currentSource(), blankShapes);
+  await click('source');
+  await evaluate("document.querySelector('#canvas').focus()");
+  await keyPress('s', 'KeyS', 83);
+  await checkPage('Shapes keyboard shortcut', "!!document.querySelector('#shape-picker[open]')");
+  await searchShape('database');
+  await keyPress('Enter', 'Enter', 13);
+  await checkPage(
+    'drawing tool ready',
+    "!document.querySelector('#shape-picker[open]') && document.activeElement.id==='canvas' && document.querySelector('#shape-tool').classList.contains('is-active')",
+  );
+  assert.equal(await evaluate("document.querySelector('#source-panel').hidden"), false);
+  await press(await pointAt('#canvas'));
+  await checkPage(
+    'placed visual database',
+    "document.querySelectorAll('#canvas [data-object-id]').length===1 && !document.querySelector('#shape-tool').classList.contains('is-active')",
+  );
+  assert.equal((await shapeOnCanvas())[0][1], 'database');
+  const databaseSource = await currentSource();
+  await click('close-source');
+  await click('undo');
+  assert.equal(await currentSource(), blankShapes);
+  await click('redo');
+  assert.equal(await currentSource(), databaseSource);
+  await page('Emulation.setDeviceMetricsOverride', {
+    width: 390,
+    height: 780,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await click('shapes');
+  await checkPage(
+    'phone bottom sheet and last used shape',
+    `(()=>{const sheet=document.querySelector('#shape-picker[open]'); if(!sheet)return false; const r=sheet.getBoundingClientRect();return Math.abs(innerHeight-r.bottom)<4 && r.width<=innerWidth+1 && sheet.querySelector('[data-preset=database]')?.getAttribute('aria-pressed')==='true'})()`,
+  );
+  await searchShape('five-point');
+  await press(await pointAt('#shape-picker [data-preset=five-point-star]'));
+  await checkPage(
+    'armed star tool on phone',
+    "!document.querySelector('#shape-picker[open]') && document.activeElement.id==='canvas'",
+  );
+  const centerPoint = await pointAt('#canvas');
+  const starStart = { x: centerPoint.x - 70, y: centerPoint.y - 75 },
+    starEnd = { x: centerPoint.x + 34, y: centerPoint.y - 4 };
+  await pointer('mousePressed', starStart);
+  await pointer('mouseMoved', starEnd);
+  await pointer('mouseReleased', starEnd);
+  await checkPage('second preset placed', "document.querySelectorAll('#canvas [data-object-id]').length===2");
+  assert.deepEqual(
+    (await shapeOnCanvas()).map((o) => o[1]),
+    ['database', 'five-point-star'],
+  );
+  await page('Emulation.clearDeviceMetricsOverride');
+  const portableShapeSource = await readFile(await download('export-tex', '.tex'), 'utf8');
+  const { parseTikz } = await import('../tikz/source.mjs');
+  assert.deepEqual(
+    parseTikz(portableShapeSource).objects.map((o) => o.preset),
+    ['database', 'five-point-star'],
+  );
+  assert.deepEqual(await evaluate('pageErrors'), []);
+  console.log(
+    'PASS shape pull-up gallery, keyboard selection and cancel, tap-to-place, phone drag, undo/redo, and editable standalone TeX export',
+  );
 } catch (error) {
   if (evaluate) {
     const state = await evaluate(

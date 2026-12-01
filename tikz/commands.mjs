@@ -14,6 +14,7 @@ export const commands = [
   ['copy-selection', 'Copy selection with dependencies'],
   ['source', 'TikZ source'],
   ['preview', 'Compile preview'],
+  ['shapes', 'Shape presets', 'draw shapes gallery polygon star flowchart block arrow geometry symbol'],
   ['insert-diagram', 'Insert commutative diagram', 'new visual tikz-cd square arrows pullback matrix'],
   ['diagram', 'Open diagram workspace', 'edit commutative diagram tikz-cd'],
   ['insert-plot', 'Insert plot', 'new independent PGFPlots figure'],

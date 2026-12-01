@@ -6,6 +6,8 @@ From **File → Insert existing figure…**, choose a saved drawing, open a TeX 
 
 Drag with the arrow or shape tools, double-click a label to edit its LaTeX, and Shift-click to extend a selection. Copy, cut, and paste a selection with the usual keyboard shortcuts. A copied selection also pastes as editable TikZ in a text editor.
 
+Open **Shapes** in the drawing toolbar or press **S** to browse the [shape gallery](https://zengrf.github.io/tikz/#shapes). Search by name or browse a category. Click or tap the canvas to place a shape at its usual size, or drag to set its dimensions. Hold Shift while dragging to keep the preset’s proportions. The placed shape is selected for moving, resizing, styling, or labeling.
+
 The magnet toggles snapping. Its chevron lets you choose geometry, alignment guides, and grid points separately. Hold Alt while dragging to suppress snapping, or press `]` to cycle between nearby targets. Space-drag pans. Escape cancels a gesture. For a measured segment, choose Exact segment in Actions or start a line and press Tab. Length accepts cm, mm, in, or pt.
 
 **Grid** toggles drafting guides. Open the chevron beside it to choose square, equilateral triangular, regular hexagonal, or dotted paper. Set the cell side (or dot spacing) in millimeters, the line weight (or dot radius) in screen pixels, and the opacity. A hexagon's size is its side length. Its six corners are snap targets. Panning and zooming preserve the lattice origin and its physical dimensions. If the spacing falls below four screen pixels, zoom in to reveal the grid and its snap targets. The settings travel with the local draft and project ZIP. For a grid printed with a figure, use **Plot → Axes → Labels, ticks and grid → Printed grid**.

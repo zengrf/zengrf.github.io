@@ -1,3 +1,4 @@
+import { presetPath } from './shape-presets.mjs';
 import { createGridLayer } from './grid.mjs';
 import {
   add,
@@ -39,7 +40,7 @@ export function handles(o) {
   }
   if (o.type === 'circle') return [h('radius', o.x + o.r, o.y)];
   if (o.type === 'ellipse') return [h('rx', o.x + o.rx, o.y), h('ry', o.x, o.y + o.ry)];
-  if (o.type === 'rect')
+  if (o.type === 'rect' || o.type === 'preset')
     return [
       h('corner-a', o.x, o.y),
       h('corner-b', o.x2, o.y2),
@@ -70,6 +71,7 @@ export function renderObject(g, o, renderLabel, onLabelMetrics) {
     const b = bounds(o);
     el('rect', { x: b.left, y: b.bottom, width: b.width, height: b.height, ...attrs }, g);
   }
+  if (o.type === 'preset') el('path', { d: presetPath(o.preset, o.x, o.y, o.x2, o.y2), ...attrs }, g);
   if (isEdge(o)) {
     const d =
       o.type === 'curve'

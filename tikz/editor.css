@@ -94,6 +94,9 @@ h1 { margin: 0; color: #f1dfba; font: 600 clamp(26px, 2.6vw, 38px)/1 var(--displ
 .tool { position: relative; min-height: 36px; padding: 6px; border-radius: 3px; color: #443d31; }
 .tool .icon { width: 19px; height: 19px; }
 .tool > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.tool.shape-tool { flex-direction: column; gap: 1px; min-height: 43px; padding: 4px 0; }
+.tool.shape-tool > span { position: static; width: auto; height: auto; clip-path: none; font: 10px/1.1 var(--sans); }
+.shape-tool .shape-caret { position: absolute; top: 4px; right: 2px; width: 7px; height: 6px; fill: none; stroke: currentColor; stroke-width: 1.3; }
 .tool:hover, .utility-button:hover, .view-button:hover, .panel-close:hover, .panel-button:hover { background-color: #7e624c10; border-color: #947b5e6e; }
 .tool[aria-pressed='true'], .tool.active, .tool.is-active { color: var(--accent); border-color: #a86c499e; background-color: var(--selected); box-shadow: inset 0 0 0 .5px #fff9e6; }
 .tool[aria-pressed='true']::before { content: ''; position: absolute; left: -1px; top: 20%; bottom: 20%; width: 2px; background: var(--accent); }

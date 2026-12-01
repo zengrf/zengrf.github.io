@@ -1,3 +1,4 @@
+import { presetById } from './shape-presets.mjs';
 import { resizeImage } from './picture-image.mjs';
 import {
   add,
@@ -24,6 +25,7 @@ import {
   intersections,
   commonTangents,
   resolveRelations,
+  presetHit,
 } from './geometry.mjs';
 import { pointCandidates, snapTranslation } from './snapping.mjs';
 import { normalizeGrid, visibleGrid, nearestGridVertex } from './grid.mjs';
@@ -53,10 +55,10 @@ export function copyObjects(input, existing, reservedNames = []) {
   const validPoint = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
   const remap = new Map();
   for (const o of input) {
-    if (!validPoint(o) || !DRAW_TOOLS.has(o.type) || typeof o.id !== 'string' || remap.has(o.id))
-      return [];
+    const supported = o && (o.type === 'preset' ? presetById(o.preset) : DRAW_TOOLS.has(o.type));
+    if (!validPoint(o) || !supported || typeof o.id !== 'string' || remap.has(o.id)) return [];
     if (o.text != null && typeof o.text !== 'string') return [];
-    if ((isEdge(o) || o.type === 'rect') && !validPoint(end(o))) return [];
+    if ((isEdge(o) || o.type === 'rect' || o.type === 'preset') && !validPoint(end(o))) return [];
     if (o.type === 'curve' && ![o.c1x, o.c1y, o.c2x, o.c2y].every(Number.isFinite)) return [];
     if (o.type === 'circle' && !(Number.isFinite(o.r) && o.r >= 0)) return [];
     if (o.type === 'ellipse' && ![o.rx, o.ry].every((r) => Number.isFinite(r) && r >= 0))
@@ -118,6 +120,48 @@ export function copyObjects(input, existing, reservedNames = []) {
   });
 }
 
+const toolPreset = (tool) => (tool.startsWith('shape:') ? presetById(tool.slice(6)) : null);
+
+function presetInBox(preset, a, b, id) {
+  const x = Math.min(a.x, b.x),
+    y = Math.min(a.y, b.y);
+  const x2 = Math.max(a.x, b.x),
+    y2 = Math.max(a.y, b.y);
+  const base = { id, stroke: '#302b26', fill: 'none', width: 0.65 };
+  if (preset.id === 'rect') return { ...base, type: 'rect', x, y, x2, y2 };
+  if (preset.id === 'circle' || preset.id === 'ellipse') {
+    const rx = (x2 - x) / 2,
+      ry = (y2 - y) / 2;
+    return {
+      ...base,
+      type: preset.id,
+      x: x + rx,
+      y: y + ry,
+      ...(preset.id === 'circle' ? { r: rx } : { rx, ry }),
+    };
+  }
+  return { ...base, type: 'preset', preset: preset.id, x, y, x2, y2 };
+}
+
+export function presetAt(id, center = { x: 0, y: 0 }, maxSize = 2.4, objectId = uid('obj')) {
+  const preset = presetById(id);
+  if (!preset) return;
+  const w = (maxSize * Math.min(1, preset.aspect)) / 2,
+    h = (maxSize * Math.min(1, 1 / preset.aspect)) / 2;
+  return presetInBox(
+    preset,
+    { x: center.x - w, y: center.y - h },
+    { x: center.x + w, y: center.y + h },
+    objectId,
+  );
+}
+
+// Preserve the outward drag direction when locking the box to its natural proportions.
+function aspectCorner(a, p, aspect) {
+  const d = sub(p, a),
+    width = Math.max(Math.abs(d.x), Math.abs(d.y) * aspect);
+  return { x: a.x + (Math.sign(d.x) || 1) * width, y: a.y + ((Math.sign(d.y) || 1) * width) / aspect };
+}
 function makeObject(tool, a, b, id = uid('obj')) {
   const base = { id, type: tool, ...coords(a), stroke: '#302b26', fill: 'none', width: 0.65 };
   if (tool === 'circle') base.r = distance(a, b);
@@ -157,6 +201,7 @@ function touches(o, p, tol) {
   if (p.x < b.left - tol || p.x > b.right + tol || p.y < b.bottom - tol || p.y > b.top + tol)
     return false;
   if (isEdge(o)) return distance(p, closestEdge(o, p)) <= tol;
+  if (o.type === 'preset') return presetHit(o, p, tol);
   if (o.type === 'path') {
     const pts = o.points || [];
     if (pts.some((q, i) => i > 0 && distance(p, projected(p, pts[i - 1], q)) <= tol)) return true;
@@ -306,7 +351,7 @@ export function createCanvas(svg, callbacks = {}) {
     cycleIndex = 0;
   }
   function setTool(next) {
-    if (!['select', 'pan', ...DRAW_TOOLS].includes(next)) return;
+    if (!['select', 'pan', ...DRAW_TOOLS].includes(next) && !toolPreset(next)) return;
     cancel(false);
     tool = next;
     svg.dataset.tool = tool;
@@ -418,7 +463,8 @@ export function createCanvas(svg, callbacks = {}) {
       return true;
     }
     if (!interaction || !draft) return false;
-    const o = draft;
+    const o = draft,
+      preset = toolPreset(tool);
     interaction = null;
     if (
       (o.type === 'circle' && o.r < 1e-6) ||
@@ -428,13 +474,41 @@ export function createCanvas(svg, callbacks = {}) {
       cancel();
       return false;
     }
-    publish([...objects, o], 'Draw ' + o.type, [o.id]);
+    if (preset) setTool('select');
+    publish([...objects, o], 'Draw ' + (preset?.label ?? o.type), [o.id]);
+    return true;
+  }
+  function stamp(preset, center, objectId) {
+    // Keep the default legible, even when the board is zoomed far in.
+    const size = Math.min(2.4, (Math.min(svg.clientWidth, svg.clientHeight) * 0.6) / view.scale);
+    return presetAt(preset.id, center, size, objectId);
+  }
+  function placeStamp(preset, center) {
+    const shape = stamp(preset, center);
+    setTool('select');
+    publish([...objects, shape], 'Draw ' + preset.label, [shape.id]);
     return true;
   }
   function drawTo(raw, event = {}) {
     const g = interaction;
     if (!g) return;
     let q = match(raw, g.a, [], !event.altKey);
+    const preset = toolPreset(tool);
+    if (preset) {
+      if (
+        preset.id === 'circle' ||
+        preset.id === 'square' ||
+        event.shiftKey ||
+        Math.min(Math.abs(q.x - g.a.x), Math.abs(q.y - g.a.y)) < 1e-5
+      ) {
+        q = aspectCorner(g.a, q, preset.aspect);
+        snap = null;
+      }
+      draft = g.dragged ? presetInBox(preset, g.a, q, g.id) : stamp(preset, g.a, g.id);
+      g.b = q;
+      redraw();
+      return;
+    }
     if (event.shiftKey) {
       const d = sub(q, g.a),
         angle = (Math.round(Math.atan2(d.y, d.x) / (Math.PI / 12)) * Math.PI) / 12;
@@ -478,8 +552,25 @@ export function createCanvas(svg, callbacks = {}) {
       o[h + 'y'] = p.y;
     } else if (h.startsWith('corner-')) {
       const k = h.slice(-1);
-      o[k === 'a' || k === 'c' ? 'x' : 'x2'] = p.x;
-      o[k === 'a' || k === 'd' ? 'y' : 'y2'] = p.y;
+      const x = k === 'a' || k === 'c' ? 'x' : 'x2';
+      const y = k === 'a' || k === 'd' ? 'y' : 'y2';
+      let corner = p;
+      if (o.type === 'preset') {
+        const opposite = { x: o[x === 'x' ? 'x2' : 'x'], y: o[y === 'y' ? 'y2' : 'y'] };
+        if (e.shiftKey || o.preset === 'square')
+          corner = aspectCorner(opposite, p, Math.abs((o.x2 - o.x) / (o.y2 - o.y)));
+        for (const [axis, key] of [
+          ['x', x],
+          ['y', y],
+        ]) {
+          const delta = corner[axis] - opposite[axis];
+          if (Math.abs(delta) < 0.001)
+            corner[axis] =
+              opposite[axis] + (Math.sign(delta) || Math.sign(o[key] - opposite[axis]) || 1) * 0.001;
+        }
+      }
+      o[x] = corner.x;
+      o[y] = corner.y;
     } else if (h.startsWith('vertex-')) {
       o.points[Number(h.slice(7))] = p;
     } else if (h === 'label') {
@@ -551,7 +642,7 @@ export function createCanvas(svg, callbacks = {}) {
     const s = screen(e),
       p = world(s),
       g = interaction;
-    if (distance(s, g.screen || s) > 2) g.dragged = true;
+    if (distance(s, g.screen || s) > (toolPreset(tool) && g.touch ? 5 : 2)) g.dragged = true;
     if (g.mode === 'pan') {
       view.cx = g.camera.cx - (s.x - g.screen.x) / view.scale;
       view.cy = g.camera.cy + (s.y - g.screen.y) / view.scale;
@@ -703,6 +794,9 @@ export function createCanvas(svg, callbacks = {}) {
       const q = match(world(s), null, [], !e.altKey);
       draft = { ...path, points: [...path.points, coords(q)] };
       redraw();
+    } else if (toolPreset(tool) && e.pointerType !== 'touch') {
+      draft = stamp(toolPreset(tool), match(world(s), null, [], !e.altKey), 'preview');
+      redraw();
     } else if (DRAW_TOOLS.has(tool)) {
       match(world(s), null, [], !e.altKey);
       redraw();
@@ -717,6 +811,14 @@ export function createCanvas(svg, callbacks = {}) {
     if (!interaction) return;
     const g = interaction;
     if (g.mode === 'draw') {
+      const preset = toolPreset(tool);
+      if (preset && !g.dragged) {
+        if (distance(screen(e), g.screen) <= (g.touch ? 5 : 2)) {
+          placeStamp(preset, g.a);
+          return;
+        }
+        g.dragged = true;
+      }
       if (g.dragged) {
         drawTo(world(screen(e)), e);
         finishDrawing();
@@ -766,7 +868,7 @@ export function createCanvas(svg, callbacks = {}) {
       setSelection([o.id], true);
       return;
     }
-    if (o.type === 'label' || (o.text && distance(p, labelPosition(o)) < 0.45)) {
+    if (o.type === 'preset' || o.type === 'label' || (o.text && distance(p, labelPosition(o)) < 0.45)) {
       callbacks.onEdit?.(o.id);
       return;
     }
@@ -801,6 +903,10 @@ export function createCanvas(svg, callbacks = {}) {
       publish(next, reason, sel);
       return true;
     };
+    if (name === 'place-preset') {
+      const preset = toolPreset(tool);
+      return !!preset && placeStamp(preset, { x: view.cx, y: view.cy });
+    }
     if (name === 'cycle-snap') {
       if (!snap || !lastScreen || tool === 'select') return false;
       cycleIndex++;
@@ -1104,7 +1210,14 @@ export function createCanvas(svg, callbacks = {}) {
       return false;
     const rad = (angle * Math.PI) / 180,
       q = add(g.a, { x: Math.cos(rad) * length, y: Math.sin(rad) * length });
-    draft = makeObject(tool, g.a, q, g.id);
+    const preset = toolPreset(tool);
+    if (preset) {
+      const lock =
+        preset.id === 'circle' ||
+        preset.id === 'square' ||
+        Math.min(Math.abs(q.x - g.a.x), Math.abs(q.y - g.a.y)) < 1e-5;
+      draft = presetInBox(preset, g.a, lock ? aspectCorner(g.a, q, preset.aspect) : q, g.id);
+    } else draft = makeObject(tool, g.a, q, g.id);
     if (g.a.ref && isEdge(draft)) draft.startRef = g.a.ref;
     g.b = q;
     clearGuides();
@@ -1137,6 +1250,18 @@ export function createCanvas(svg, callbacks = {}) {
         length: Math.hypot(d.x, d.y),
         angle: (Math.atan2(d.y, d.x) * 180) / Math.PI,
       });
+      return;
+    }
+    if (key === 'Escape' && toolPreset(tool)) {
+      e.preventDefault();
+      e.stopPropagation();
+      setTool('select');
+      return;
+    }
+    if (key === 'Enter' && toolPreset(tool) && !interaction) {
+      e.preventDefault();
+      e.stopPropagation();
+      action('place-preset');
       return;
     }
     if (key === 'Escape' && (interaction || path || editGroup)) {
@@ -1176,6 +1301,7 @@ export function createCanvas(svg, callbacks = {}) {
   });
   svg.addEventListener('pointerleave', () => {
     if (!interaction && !path) {
+      if (toolPreset(tool)) draft = null;
       clearGuides();
       redraw();
     }

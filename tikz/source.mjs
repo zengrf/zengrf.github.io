@@ -1,3 +1,4 @@
+import { identifyPresetBody, presetTeXBody } from './shape-presets.mjs';
 import { maskTex as masked, prepareTeX, tikzPictures, tikzScopes } from './tex-import.mjs';
 import { maskTex as maskStructure } from './plot-tex.mjs';
 
@@ -230,6 +231,43 @@ function coordinate(group, names) {
   }
   return null;
 }
+// A preset is a literal TikZ path in a translated coordinate basis. Matching
+// its actual geometry lets a standalone .tex file reopen without sidecar data.
+function presetFrame(opts, source) {
+  const transforms = opts.filter((k) => geometryTransform.test(k));
+  if (transforms.length !== 3 || !/^shift\s*=/.test(transforms[0])) return;
+  const shift = /^shift\s*=\s*\{\s*\(([^(),]+),([^(),]+)\)\s*\}$/.exec(transforms[0]);
+  const extent = (axis) => {
+    const value = transforms
+      .find((k) => k.startsWith(axis) && /^.\s*=/.test(k))
+      ?.split('=')[1]
+      .trim();
+    return value && /(?:cm|mm|bp|pt|in|px)$/.test(value) ? cm(value) : NaN;
+  };
+  const rx = extent('x'),
+    ry = extent('y');
+  if (!shift || !(rx > 0 && ry > 0)) return;
+  const cx = cm(shift[1]),
+    cy = cm(shift[2]);
+  const labelOrEnd = source.search(/\bnode\b|;/);
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || labelOrEnd < 0) return;
+  const preset = identifyPresetBody(source.slice(0, labelOrEnd));
+  if (preset)
+    return {
+      geometry: { type: 'preset', preset, x: cx - rx, y: cy - ry, x2: cx + rx, y2: cy + ry },
+      end: labelOrEnd,
+    };
+}
+function presetFrameOptions(o) {
+  const rx = Math.abs(o.x2 - o.x) / 2,
+    ry = Math.abs(o.y2 - o.y) / 2;
+  if (!(rx > 0 && ry > 0)) throw new Error('Give the shape a positive width and height.');
+  return [
+    'shift={(' + fmt((o.x + o.x2) / 2) + 'cm,' + fmt((o.y + o.y2) / 2) + 'cm)}',
+    'x=' + fmt(rx) + 'cm',
+    'y=' + fmt(ry) + 'cm',
+  ];
+}
 function parseCommand(raw, names, styles = new Map(), defaults = []) {
   const text = masked(raw);
   const command = COMMAND.exec(text)?.[1];
@@ -252,17 +290,18 @@ function parseCommand(raw, names, styles = new Map(), defaults = []) {
   }
   const options = group('[', ']', 'options');
   const opts = optItems(options?.body || '');
-  if (
-    opts.some((s) =>
-      /^(?:x|y|scale|shift|xshift|yshift|xscale|yscale|rotate|rotate around|cm|transform canvas)\s*=/.test(s),
-    )
-  )
-    return null;
   const styleOptions = [...defaults, ...opts].flatMap((k) => (styles.has(k) ? [...styles.get(k), k] : [k]));
-  if (styleOptions.some((k) => geometryTransform.test(k))) return null;
+  const frame =
+    command !== 'node' && command !== 'coordinate' && opts.some((k) => /^shift\s*=/.test(k))
+      ? presetFrame(opts, text.slice(at))
+      : null;
+  if (styleOptions.filter((k) => geometryTransform.test(k)).length !== (frame ? 3 : 0)) return null;
   let object = { ...styleOf(command, styleOptions) };
-  const firstGroup = group('(', ')', 'a');
-  if (command === 'coordinate' || command === 'node') {
+  const firstGroup = frame ? null : group('(', ')', 'a');
+  if (frame) {
+    Object.assign(object, frame.geometry);
+    at += frame.end;
+  } else if (command === 'coordinate' || command === 'node') {
     const name = firstGroup?.body;
     if (firstGroup) parts.name = firstGroup;
     if (name && !/^[\w:-]+$/.test(name)) return null;
@@ -394,13 +433,18 @@ function parseCommand(raw, names, styles = new Map(), defaults = []) {
       }
     }
   }
-  if (['point', 'circle', 'ellipse', 'rect', 'path'].includes(object.type) && peek(/^node\b/)) {
+  if (['point', 'circle', 'ellipse', 'rect', 'path', 'preset'].includes(object.type) && peek(/^node\b/)) {
     if (!peek(/^at\b/)) return null;
     const labelAt = coordinate(group('(', ')', 'labelAt'), names);
     if (!labelAt) return null;
     const center = shapeLabelPosition(object);
-    object.labelDx = labelAt.x - center.x;
-    object.labelDy = labelAt.y - center.y;
+    if (frame) {
+      object.labelDx = (labelAt.x * Math.abs(object.x2 - object.x)) / 2;
+      object.labelDy = (labelAt.y * Math.abs(object.y2 - object.y)) / 2;
+    } else {
+      object.labelDx = labelAt.x - center.x;
+      object.labelDy = labelAt.y - center.y;
+    }
     const label = group('{', '}', 'label');
     if (!label) return null;
     object.text = raw.slice(label.start + 1, label.end - 1);
@@ -727,6 +771,12 @@ function edgeLabel(o) {
 function shapeLabelPosition(o) {
   let x = o.x,
     y = o.y;
+  if (o.type === 'preset') {
+    return {
+      x: (2 * (o.labelDx || 0)) / Math.abs(o.x2 - o.x),
+      y: (2 * (o.labelDy || 0)) / Math.abs(o.y2 - o.y),
+    };
+  }
   if (o.type === 'rect') {
     x = (o.x + o.x2) / 2;
     y = (o.y + o.y2) / 2;
@@ -765,6 +815,18 @@ function serialize(o, all) {
     return `\\node${styleText(style)} (${name}) at ${a} {}${shapeLabel(o)};`;
   }
   if (o.type === 'label') return `\\node${sty}${name ? ' (' + name + ')' : ''} at ${a} {${o.text || ''}};`;
+  if (o.type === 'preset') {
+    const outline = presetTeXBody(o.preset);
+    if (!outline) throw new Error('Unknown shape preset.');
+    return (
+      '\\draw' +
+      styleText([...presetFrameOptions(o), ...createStyle(o)]) +
+      ' ' +
+      outline +
+      shapeLabel(o) +
+      ';'
+    );
+  }
   let body;
   switch (o.type) {
     case 'circle':
@@ -799,11 +861,18 @@ function replaceFields(text, edits) {
 function editedCommand(raw, prev, next, all, names) {
   const parsed = parseCommand(raw, names);
   if (!parsed || prev.type !== next.type || prev.name !== next.name) return serialize(next, all);
+  if (next.type === 'preset' && next.preset !== prev.preset) return serialize(next, all);
+  const changedFrame =
+    next.type === 'preset' && ['x', 'y', 'x2', 'y2'].some((key) => prev[key] !== next[key]);
   if (next.type === 'path' && (!same(prev.points, next.points) || prev.closed !== next.closed))
     return serialize(next, all);
   const { parts, command } = parsed,
     edits = [];
-  if (['point', 'circle', 'ellipse', 'rect', 'path'].includes(next.type) && next.text && !parts.label) {
+  if (
+    ['point', 'circle', 'ellipse', 'rect', 'path', 'preset'].includes(next.type) &&
+    next.text &&
+    !parts.label
+  ) {
     const at = raw.lastIndexOf(';');
     return editedCommand(
       raw.slice(0, at) + shapeLabel(next) + raw.slice(at),
@@ -851,8 +920,13 @@ function editedCommand(raw, prev, next, all, names) {
     if (parts.labelOptions) write('labelOptions', value);
     else edits.push({ start: parts.label.start, end: parts.label.start, value: value + ' ' });
   }
-  if (!same(styleKeys(prev), styleKeys(next)) || (parsed.object.circleNode && next.r !== prev.r)) {
+  if (
+    changedFrame ||
+    !same(styleKeys(prev), styleKeys(next)) ||
+    (parsed.object.circleNode && next.r !== prev.r)
+  ) {
     let opts = optItems(parts.options?.body || '');
+    if (changedFrame) opts = [...presetFrameOptions(next), ...opts.filter((k) => !geometryTransform.test(k))];
     if (parsed.object.circleNode && next.r !== prev.r) {
       opts = opts.filter((v) => !/^minimum size\s*=/.test(v));
       opts.push('minimum size=' + fmt(2 * next.r) + 'cm');

@@ -23,7 +23,9 @@ import { openExamples, studioExamples } from './examples-gallery.mjs';
 import { diagramExamples, emptyDiagram } from './diagram-examples.mjs';
 import { diagramLink, looksLikeDiagramLink, readDiagramLink } from './diagram-links.mjs';
 import { diagramMacros } from './diagram-macros.mjs';
-import { createCanvas } from './canvas.mjs';
+import { createCanvas, presetAt } from './canvas.mjs';
+import { shapePresets, presetById } from './shape-presets.mjs';
+import { openShapePicker, shapeThumbnail } from './shape-picker.mjs';
 import { rasterInfo } from './raster-info.mjs';
 import { imageInNode, imageLayer } from './picture-image.mjs';
 import { containsPlotSeries, axesIn } from './plot-tex.mjs';
@@ -34,6 +36,7 @@ import { namedStyles } from './style-dialog.mjs';
 import { drawInspector } from './inspector.mjs';
 import { renderLabel, onLabelsReady } from './math-labels.mjs';
 import {
+  EMPTY,
   newDocument,
   drafts,
   saveDraft,
@@ -51,6 +54,9 @@ const sourceField = $('#source'),
   statusLine = $('#status'),
   inspector = $('#inspector');
 const drawingTools = $$('button[data-tool]');
+const shapeTool = $('#shape-tool');
+let lastShape;
+
 const imageNodes = imageLayer();
 let doc = newDocument(),
   selection = [],
@@ -726,12 +732,56 @@ function select(ids) {
   } else if (selection.length && !narrow() && $('#preview-panel').hidden) setPanels('inspector', true);
   if (!selection.length && !inspectorWanted) $('#inspector-panel').hidden = true;
 }
+function rememberShape(id) {
+  if (lastShape === id) return;
+  const preset = presetById(id);
+  if (!preset) return;
+  lastShape = id;
+  const glyph = shapeThumbnail(id);
+  glyph.classList.add('icon', 'shape-glyph');
+  shapeTool.querySelector('.shape-glyph').replaceWith(glyph);
+  shapeTool.title = 'Shape presets (S) · ' + preset.label;
+  shapeTool.setAttribute('aria-description', 'Last used ' + preset.label);
+}
 function changeTool(name, notifyCanvas = true) {
-  if (!drawingTools.some((b) => b.dataset.tool === name)) return;
+  const id = name.startsWith('shape:')
+    ? name.slice(6)
+    : ['rect', 'circle', 'ellipse'].includes(name)
+      ? name
+      : null;
+  if (id ? !presetById(id) : !drawingTools.some((b) => b.dataset.tool === name)) return;
   tool = name;
   for (const b of drawingTools) b.setAttribute('aria-pressed', String(b.dataset.tool === name));
+  shapeTool.classList.toggle('is-active', Boolean(id));
+  if (id) rememberShape(id);
   if (notifyCanvas) canvas.setTool(name);
   emptyState();
+}
+async function chooseShape(id) {
+  if (!presetById(id)) return;
+  rememberShape(id);
+  if (visualSession || (specialView && !editShapes())) {
+    // A diagram or axis has its own coordinate system. Give the new shape
+    // a native drawing without rewriting that existing environment.
+    const source = updateTikz(EMPTY, [], [presetAt(id)]);
+    await placeFigure({ kind: 'geometry', source, assets: {} });
+    return;
+  }
+  if (narrow()) revealCanvas();
+  changeTool('shape:' + id);
+  focusWorkspace();
+}
+function showShapes() {
+  const owner = doc;
+  const separate = Boolean(visualSession || (specialView && !geometryTarget()));
+  return openShapePicker({
+    trigger: shapeTool,
+    active: lastShape,
+    hint: separate ? 'Adds the shape in a separate drawing.' : undefined,
+    onChoose: (id) => {
+      if (owner === doc) chooseShape(id).catch((error) => info(error.message));
+    },
+  });
 }
 function sceneChange(objects, reason) {
   if (!initialized) return;
@@ -1400,6 +1450,7 @@ const documentActions = new Set([
   'preview',
   'insert-diagram',
   'insert-figure',
+  'shapes',
   'insert-plot',
   'plot',
   'diagram',
@@ -1409,7 +1460,7 @@ const documentActions = new Set([
   'keys',
 ]);
 function commandAvailable(command) {
-  if (documentActions.has(command)) return true;
+  if (documentActions.has(command) || command.startsWith('shape:')) return true;
   if (visualSession) return false;
   if (specialView)
     return (
@@ -1429,7 +1480,10 @@ function actionsDialog() {
       b.getAttribute('aria-label'),
       'drawing tool',
     ]);
-    const matches = [...commands, ...tools].filter(
+    const presets = search.value.trim()
+      ? shapePresets.map((p) => ['shape:' + p.id, p.label, p.group + ' ' + p.keywords + ' shape preset'])
+      : [];
+    const matches = [...commands, ...tools, ...presets].filter(
       (entry) =>
         commandAvailable(entry[0]) && q.every((word) => entry.join(' ').toLowerCase().includes(word)),
     );
@@ -1647,6 +1701,10 @@ async function exportGraphic(kind) {
 async function action(command, options = {}) {
   if (!command) return;
   try {
+    if (command.startsWith('shape:')) {
+      await chooseShape(command.slice(6));
+      return;
+    }
     if (command.startsWith('tool-')) {
       if (visualSession || (specialView && !editShapes())) return;
       if (narrow()) revealCanvas();
@@ -1656,6 +1714,9 @@ async function action(command, options = {}) {
     }
     if (command !== 'file' && $('#file-dialog').open) $('#file-dialog').close();
     switch (command) {
+      case 'shapes':
+        showShapes();
+        break;
       case 'actions':
         actionsDialog();
         break;
@@ -1829,7 +1890,7 @@ async function action(command, options = {}) {
             { class: 'shortcut-list' },
             ...Object.entries({
               Tools:
-                'V Select · H Pan · P Point · L Line · A Arrow · C Circle · R Rectangle · B Curve · T Label',
+                'V Select · H Pan · S Shapes · P Point · L Line · A Arrow · C Circle · R Rectangle · B Curve · T Label',
               Canvas: 'Space-drag to pan · arrow keys to nudge · Esc to cancel',
               Actions: '/ or Ctrl/⌘ K',
               History: 'Ctrl/⌘ Z · Shift Ctrl/⌘ Z',
@@ -2055,6 +2116,7 @@ document.addEventListener('keydown', (e) => {
   else if (!e.altKey && !e.shiftKey)
     cmd = {
       v: 'tool-select',
+      s: 'shapes',
       h: 'tool-pan',
       p: 'tool-point',
       l: 'tool-line',
@@ -2110,6 +2172,7 @@ function clearRoute() {
 async function openToolRoute() {
   const command = {
     '#insert-figure': 'insert-figure',
+    '#shapes': 'shapes',
     '#shorthands': 'shorthands',
     '#insert-diagram': 'insert-diagram',
   }[location.hash];

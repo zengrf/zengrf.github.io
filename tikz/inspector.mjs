@@ -1,5 +1,6 @@
 import { el, button, field, numberField, choice } from './dom.mjs';
-import { translate } from './geometry.mjs';
+import { presetById } from './shape-presets.mjs';
+import { bounds, translate } from './geometry.mjs';
 import { resizeImage } from './picture-image.mjs';
 
 export function drawInspector(root, doc, ids, api) {
@@ -61,38 +62,67 @@ export function drawInspector(root, doc, ids, api) {
     );
   }
   if (one) {
+    const preset = one.type === 'preset' && presetById(one.preset);
+    const box = preset ? bounds(one) : one;
     const position = el('div', { class: 'fields' });
     for (const k of ['x', 'y'])
       position.append(
-        numberField(k + ' (cm)', one[k], (value) =>
-          update((o) => translate(o, { x: k === 'x' ? value - o.x : 0, y: k === 'y' ? value - o.y : 0 })),
+        numberField((preset ? 'Center ' : '') + k + ' (cm)', box[k], (value) =>
+          update((o) => translate(o, { x: k === 'x' ? value - box.x : 0, y: k === 'y' ? value - box.y : 0 })),
         ),
       );
     parts.push(
-      section(one.image?.file || one.name || one.type[0].toUpperCase() + one.type.slice(1), position),
+      section(
+        one.image?.file || one.name || preset?.label || one.type[0].toUpperCase() + one.type.slice(1),
+        position,
+      ),
     );
     const sizes = el('div', { class: 'fields' });
-    for (const [key, label] of [
-      ['r', 'Radius'],
-      ['rx', 'Radius x'],
-      ['ry', 'Radius y'],
-      ['x2', 'End x'],
-      ['y2', 'End y'],
-      ['c1x', 'Control 1 x'],
-      ['c1y', 'Control 1 y'],
-      ['c2x', 'Control 2 x'],
-      ['c2y', 'Control 2 y'],
-    ]) {
-      if (Number.isFinite(one[key]))
+    if (preset) {
+      for (const [label, axis, size] of [
+        ['Width (cm)', 'x', 'width'],
+        ['Height (cm)', 'y', 'height'],
+      ]) {
         sizes.append(
           numberField(
             label,
-            one[key],
-            (v) => update((o) => (o[key] = v)),
-            key.startsWith('r') ? { min: 0.001 } : {},
+            box[size],
+            (value) =>
+              update((o) => {
+                o[axis] = box[axis] - value / 2;
+                o[axis + '2'] = box[axis] + value / 2;
+                if (preset.id === 'square') {
+                  const other = axis === 'x' ? 'y' : 'x';
+                  o[other] = box[other] - value / 2;
+                  o[other + '2'] = box[other] + value / 2;
+                }
+              }),
+            { min: 0.001 },
           ),
         );
-    }
+      }
+    } else
+      for (const [key, label] of [
+        ['r', 'Radius'],
+        ['rx', 'Radius x'],
+        ['ry', 'Radius y'],
+        ['x2', 'End x'],
+        ['y2', 'End y'],
+        ['c1x', 'Control 1 x'],
+        ['c1y', 'Control 1 y'],
+        ['c2x', 'Control 2 x'],
+        ['c2y', 'Control 2 y'],
+      ]) {
+        if (Number.isFinite(one[key]))
+          sizes.append(
+            numberField(
+              label,
+              one[key],
+              (v) => update((o) => (o[key] = v)),
+              key.startsWith('r') ? { min: 0.001 } : {},
+            ),
+          );
+      }
     if (sizes.childNodes.length) parts.push(sizes);
     if (one.image) {
       parts.push(
@@ -228,6 +258,7 @@ export function drawInspector(root, doc, ids, api) {
         'Insert',
         actions([
           ['Commutative diagram', 'insert-diagram'],
+          ['Shape…', 'shapes'],
           ['Existing figure…', 'insert-figure'],
           ['Plot', 'insert-plot'],
         ]),
@@ -243,9 +274,13 @@ export function drawInspector(root, doc, ids, api) {
     list.open = objectsOpen;
     for (const [i, o] of doc.objects.entries())
       list.append(
-        button((o.image?.file || o.name || o.text || o.type) + ' · ' + (i + 1), () => api.select([o.id]), {
-          'aria-pressed': String(ids.includes(o.id)),
-        }),
+        button(
+          (o.image?.file || o.name || o.text || presetById(o.preset)?.label || o.type) + ' · ' + (i + 1),
+          () => api.select([o.id]),
+          {
+            'aria-pressed': String(ids.includes(o.id)),
+          },
+        ),
       );
     parts.push(list);
   }
