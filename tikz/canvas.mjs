@@ -1414,7 +1414,8 @@ export function createCanvas(svg, callbacks = {}) {
     if (e.key === ' ') resetSpace();
   });
   svg.addEventListener('blur', resetSpace);
-  attachViewportGestures(svg, {
+  attachViewportGestures(callbacks.gestureArea || svg, {
+    active: callbacks.gesturesActive,
     pan(dx, dy) {
       view.cx -= dx / view.scale;
       view.cy += dy / view.scale;

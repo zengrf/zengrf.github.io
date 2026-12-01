@@ -18,7 +18,7 @@ The editor uses IndexedDB for local drafts. Browser storage is specific to a bro
 
 ## Mac gestures and shortcuts
 
-Slide two fingers on the canvas to pan in both directions. Pinch to zoom around the pointer, or use Command-scroll. Space-drag and middle-drag also pan. The drawing, plot, diagram, surface and compiled figure each keep their own view. Press **F** to fit, **Shift+2** to fit the selection, or **0** for actual size. In a surface preview, actual size restores its centered 1× view. Drag the surface to orbit, or twist two fingers in Safari to change its orientation.
+Slide two fingers on the canvas to pan in both directions. A plain mouse wheel also pans. For click-and-drag panning on the drawing canvas, press **H** for the hand tool or hold **Space** temporarily. Pinch to zoom around the pointer, or use Command-scroll. Space-drag and middle-drag also pan. The drawing, plot, diagram, surface and compiled figure each keep their own view. Press **F** to fit, **Shift+2** to fit the selection, or **0** for actual size. In a surface preview, actual size restores its centered 1× view. Drag the surface to orbit, or twist two fingers in Safari to change its orientation.
 
 Secondary-click the canvas with a trackpad, mouse or Control-click. The menu acts on the object under the pointer and keeps an existing multi-selection when you click one of its members. **Shift+F10** opens the menu from the keyboard. Command-click to extend a drawing or diagram selection. In a drawing, Option-click cycles through overlapping objects and Option-drag duplicates the selection. Press Option after starting a regular move to temporarily disable snapping. **⌘G** groups, **⇧⌘G** ungroups, and **⌥⌘]** or **⌥⌘[** brings the selection to the front or sends it to the back.
 

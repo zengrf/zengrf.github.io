@@ -1078,6 +1078,8 @@ function editLabel(id) {
   input.select();
 }
 const canvas = createCanvas($('#canvas'), {
+  gestureArea: $('#canvas').parentElement,
+  gesturesActive: () => !specialView && !visualSession,
   reservedNodeNames,
   onChange: sceneChange,
   onSelect: (ids) => {
@@ -2252,7 +2254,7 @@ function gestureGuide() {
   const rows = [
     [
       'Navigate',
-      'On a Mac trackpad, slide two fingers to pan and pinch to zoom at the pointer. Space-drag or middle-drag to pan with a mouse.',
+      'Slide two fingers or scroll the mouse wheel to pan. Pinch or hold ' + (mac ? 'Command' : 'Ctrl') + ' while scrolling to zoom. Space-drag also pans.',
     ],
     ['Surface', 'Drag to orbit. In Safari, twist two fingers to rotate.'],
     ['View', 'F or Shift+1 to fit · Shift+2 to fit selection · 0 for actual size · + / − to zoom'],

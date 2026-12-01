@@ -203,6 +203,18 @@ try {
   );
   const starterTitles = await evaluate("Array.from(document.querySelectorAll('.start-examples a'), a => a.textContent)");
   assert.deepEqual(starterTitles, ['E8 Coxeter plane', 'Integral Apollonian packing', 'Möbius strip']);
+  const startPan = await evaluate(`(async () => {
+    await new Promise(requestAnimationFrame);
+    const sheet = document.querySelector('#canvas > rect:nth-of-type(2)');
+    const before = sheet.getBoundingClientRect();
+    const event = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
+    document.querySelector('.start-examples a img').dispatchEvent(event);
+    await new Promise(requestAnimationFrame);
+    const after = sheet.getBoundingClientRect();
+    return [event.defaultPrevented, after.width - before.width, after.y - before.y];
+  })()`);
+  assert.equal(startPan[0], true);
+  assert.ok(Math.abs(startPan[1]) < 0.01 && Math.abs(startPan[2] + 100) < 1);
   await checkPage('recovered offline installation', '!!navigator.serviceWorker.controller');
   assert.equal(interrupted, 2);
   console.log('PASS offline installation recovered after interrupted downloads');

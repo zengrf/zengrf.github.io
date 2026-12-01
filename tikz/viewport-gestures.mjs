@@ -11,11 +11,9 @@ const controls =
 
 export function attachViewportGestures(element, { pan, zoom, rotate, active = () => true }) {
   const browser = element.ownerDocument?.defaultView || globalThis;
-  const mac = isMacPlatform(browser.navigator);
   const touches = new Set();
   let gesture = null;
   let lastGestureEnd = -Infinity;
-  let lastPan = -Infinity;
   let pinchWheelAt = -Infinity;
   let pinchWheelFactor = 1;
   let lastPointer = null;
@@ -53,18 +51,11 @@ export function attachViewportGestures(element, { pan, zoom, rotate, active = ()
     const y = e.deltaY * (mode === 1 ? 16 : mode === 2 ? element.clientHeight : 1);
     if (!Number.isFinite(x) || !Number.isFinite(y) || (!x && !y)) return;
     const at = center(e);
-    // Browsers don't expose a wheel's hardware source. Pixel streams (including
-    // momentum) on a Mac pan unless there is a matching physical wheel notch.
-    const notch =
-      !x &&
-      e.wheelDeltaY &&
-      e.wheelDeltaY % 120 === 0 &&
-      Math.abs(y) === 100 * Math.abs(e.wheelDeltaY / 120) &&
-      instant - lastPan > 180;
-    const wheelZoom = e.ctrlKey || e.metaKey || (!e.shiftKey && !x && (!mac || mode !== 0 || notch));
-    if (wheelZoom) {
+    // A trackpad scroll can arrive as pixel, line or page deltas. A plain
+    // wheel event always pans, including the first delta after an idle period.
+    if (e.ctrlKey || e.metaKey) {
       if (!zoom || !y) return;
-      const nativePinch = e.ctrlKey && !e.metaKey && mode === 0 && !notch;
+      const nativePinch = e.ctrlKey && !e.metaKey && mode === 0;
       const exponent = -y * (nativePinch ? 0.01 : 0.0025);
       const factor = Math.exp(Math.min(1, Math.max(-1, exponent)));
       if (nativePinch) {
@@ -74,7 +65,6 @@ export function attachViewportGestures(element, { pan, zoom, rotate, active = ()
       zoom(factor, at, e);
     } else {
       if (!pan) return;
-      lastPan = instant;
       if (e.shiftKey && !x) pan(-y, 0, at, e);
       else pan(-x, -y, at, e);
     }

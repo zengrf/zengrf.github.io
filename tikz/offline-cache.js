@@ -16,9 +16,9 @@ self.TIKZ_CACHE = {
     "../slides/kiwari-starter/lib/fonts/font-4.ttf": "sha256-tTat+g9XRs+9FI2KGmaVQDZu3vLIXEtJRQeYoDe9kow=",
     "../slides/kiwari-starter/lib/fonts.css": "sha256-rIH4taoL2ZyfMIqvvuuUGNmxUlsWwqm/D1NweUeZxSc=",
     "advanced-examples.mjs": "sha256-XE1ZFHF3wJmHTcOk0dNUOsKiarl+lH7AyC2czJxMEow=",
-    "app.mjs": "sha256-E49qgBQOGoXCY6g0lYMYZhO2VTVmu1DPZVkmSXE7ep8=",
+    "app.mjs": "sha256-kdmUqZ98a2SZ5xtf8E5L9XfqS67rYcGeiqVUfJL4u2k=",
     "canvas-render.mjs": "sha256-FNtbonZaSLnMZ4+/U6pFi0mi+hgVE+MNnsQjRaog0c8=",
-    "canvas.mjs": "sha256-Hrbz9yoxVk/qppptBGpTf1vPMhpSaJaY1fbcf3SVkwg=",
+    "canvas.mjs": "sha256-yGevB+Hf/JOWNYH5tXCl+uEM+KsSuJmkWY79hCmOrxM=",
     "commands.mjs": "sha256-FV90F9U9SkBjwY8JkQQBEwVUjokidA/U1FLAsPB9hPY=",
     "coxeter-plane.mjs": "sha256-VACipToDZviRxxspS1o2g3yzxYBWa2Z4TT/ehWTtarw=",
     "diagram/index.html": "sha256-/6Ghg9fc0gaTIMlSu2gfTlHVZBQSnqqIA3Q9js59iCE=",
@@ -71,7 +71,7 @@ self.TIKZ_CACHE = {
     "geometry.mjs": "sha256-UDuz40oK0LN9QXY8t8wkyxIwOqtZc+m+YGK2Pua9HxM=",
     "grid-dialog.mjs": "sha256-piOuyle0QtcpxEayXWx35s0KJ5HQ9oR4vbVzi+Zz1uk=",
     "grid.mjs": "sha256-4s8WjCZ+6jM+ZCjHKdDJgiWTuup4FRNNxAkVNyK3F78=",
-    "index.html": "sha256-6J4OW/FlqqlVVB1AJR1y0BfNJQehFEIy2e0HQdzph9g=",
+    "index.html": "sha256-vwgN05oGMoFWS5wFzkkEw9h9izK+17tZHCL2KZPVOVU=",
     "inspector.mjs": "sha256-ReNaMqeGl+9roqRg+2kxPUYp0AJXoOlHcq7Jrd2o5sg=",
     "lib/fflate.mjs": "sha256-jMH2h+AVnpd63ba4XidNvRHmIs8VH0/Le4XUliLqQ+c=",
     "math-labels.mjs": "sha256-HcmjihfccBmcDsWAIGk4aJBrEaHpce44+R9FRgZlO8I=",
@@ -116,7 +116,7 @@ self.TIKZ_CACHE = {
     "surface-workspace.css": "sha256-wgpii2ldYm7sN+BtzXvVm3oxxWHG3f3ah0EEypw5q80=",
     "surface-workspace.mjs": "sha256-IPsqby94L50vfPS2A0OkAk5iGyoMICCIE2edb00UrJQ=",
     "tex-import.mjs": "sha256-knnqyXUO6svBWKh9dKeBQfQ+BB7yd84QVc6OPNpWRWE=",
-    "viewport-gestures.mjs": "sha256-h0QByHiZ+BXeFLjkS4gc9dIxOFSmPU5ML+mYeZwVXIo=",
+    "viewport-gestures.mjs": "sha256-5rxigtcdPjSHlxQz5XjQgOkLpN8GLYCLhQ7gJL9WTmw=",
     "viewport-menu.mjs": "sha256-hlgEz7ahQYfzxLXSPuQEbA7ujM2PpAPV+vJnnDC0diA="
   },
   "compiler": {
@@ -160,5 +160,5 @@ self.TIKZ_CACHE = {
     "tex-engine/vfs/lazyfs.js": "sha256-LEi77Nb+2nDBjuKBLGohgjLXdszDOmU6CvBzZ7a5Rko=",
     "tex-engine/worker.js": "sha256-WvSkEJ+b2nQSCYaTqWXNrShji+VFN+ehNEwMpScEgZc="
   },
-  "version": "38fa470e23926ada"
+  "version": "b6508d8ed66fef38"
 };

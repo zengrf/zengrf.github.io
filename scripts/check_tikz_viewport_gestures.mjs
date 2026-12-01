@@ -51,11 +51,19 @@ assert.deepEqual(a.commands.pop(), ['pan', 4, 0, center]);
 a.send('wheel', { deltaX: -4, shiftKey: true });
 assert.deepEqual(a.commands.pop().slice(0, 2), ['pan', 4]);
 a.send('wheel', { deltaY: -100, wheelDeltaY: 120, timeStamp: 500 });
-assert.equal(a.commands.pop()[0], 'zoom');
+assert.deepEqual(a.commands.pop(), ['pan', -0, 100, center]);
 a.send('wheel', { deltaY: -1, deltaMode: 1, metaKey: true });
 near(a.commands.pop()[1], Math.exp(16 * 0.0025));
 a.send('wheel', { deltaY: -Math.log(1.2) * 100, ctrlKey: true });
 near(a.commands.pop()[1], 1.2);
+for (const platform of ['MacIntel', 'Win32', 'Linux', '']) {
+  for (const [mode, value, distance] of [[0, 100, 100], [1, 3, 48], [2, 1, 400]]) {
+    const fresh = fixture(platform);
+    fresh.send('wheel', { deltaY: value, deltaMode: mode, wheelDeltaY: -120 });
+    assert.deepEqual(fresh.commands, [['pan', -0, -distance, center]]);
+    fresh.cleanup();
+  }
+}
 const b = fixture();
 b.send('gesturestart', { scale: 1, rotation: 0 });
 assert.equal(b.send('wheel', { deltaY: -3, ctrlKey: true }), true);
@@ -94,11 +102,11 @@ d.send('pointerup', { pointerType: 'touch', pointerId: 1 }, d.board.ownerDocumen
 assert.equal(d.commands.length, 0);
 const other = fixture('Win32');
 other.send('wheel', { deltaY: -32 });
-assert.equal(other.commands.pop()[0], 'zoom');
+assert.equal(other.commands.pop()[0], 'pan');
 other.send('wheel', { deltaY: 1, deltaMode: 2, shiftKey: true });
 assert.deepEqual(other.commands.pop(), ['pan', -400, 0, center]);
 other.send('wheel', { deltaY: -2, deltaMode: 1 });
-near(other.commands.pop()[1], Math.exp(32 * 0.0025));
+assert.deepEqual(other.commands.pop(), ['pan', -0, 32, center]);
 other.board.closest = () => ({});
 assert.equal(other.send('wheel', { ctrlKey: true, deltaY: 10 }), false);
 other.board.closest = () => null;
