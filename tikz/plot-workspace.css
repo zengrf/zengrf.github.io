@@ -97,10 +97,16 @@
 .pw svg[data-mode='shade'] {
   cursor: crosshair;
 }
-.pw svg[data-mode='pan'] {
+.pw svg[data-mode='pan'],
+.pw svg[data-space-pan],
+.pw svg[data-space-pan] [data-panel],
+.pw svg[data-space-pan] [data-pw-label] {
   cursor: grab;
 }
-.pw svg[data-mode='pan']:active {
+.pw svg[data-mode='pan']:active,
+.pw svg[data-panning],
+.pw svg[data-panning] [data-panel],
+.pw svg[data-panning] [data-pw-label] {
   cursor: grabbing;
 }
 .pw-axis-paper {

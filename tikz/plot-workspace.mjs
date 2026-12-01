@@ -1,5 +1,6 @@
 import { expandLabelShorthands } from './math-shorthand.mjs';
 import { attachShorthandInput } from './shorthand-ui.mjs';
+import { attachViewportGestures, isMacPlatform } from './viewport-gestures.mjs';
 import { onLabelsReady } from './math-labels.mjs';
 import { el, button, modal, field } from './dom.mjs';
 import { newAxis, effectiveConfig, resolvePlotAnchor, regionGeometry } from './plot-model.mjs';
@@ -69,7 +70,7 @@ const toolNames = {
 const help = {
   select: '',
   point: 'Click a location or a highlighted curve.',
-  pan: 'Drag to move the view.',
+  pan: 'Drag or scroll to pan. Pinch to zoom.',
   shade: 'Click inside a closed branch.',
   distance: 'Choose two points.',
   angle: 'Choose three points. The second is the vertex.',
@@ -107,7 +108,13 @@ export function mountPlotWorkspace(
     magnet = true,
     sheet = false,
     sheetScale = 1,
+    sheetCamera = { x: 0, y: 0, zoom: 1 },
+    sheetSelection = null,
+    spacePan = false,
+    spacePanel = null,
+    pinch = null,
     tempMark = null;
+  const touches = new Map();
   let worker = null,
     workerStart = 0,
     pending = false,
@@ -180,10 +187,7 @@ export function mountPlotWorkspace(
   const axisButton = mk('Axes', () => axisSettings());
   const zoomIn = icon('Zoom in plot', 'zoom-in', () => zoom(1.3));
   const zoomOut = icon('Zoom out plot', 'zoom-out', () => zoom(1 / 1.3));
-  const fit = icon('Fit plot', 'fit', () => {
-    camera = null;
-    queueDraw();
-  });
+  const fit = icon('Fit plot', 'fit', () => viewAction('fit'));
   head.append(
     panels,
     mk('Add', () => addMenu(), { class: 'primary', 'aria-haspopup': 'dialog' }),
@@ -363,6 +367,8 @@ export function mountPlotWorkspace(
       setMode('select', true);
       invalidate();
       sheet = true;
+      sheetCamera = { x: 0, y: 0, zoom: 1 };
+      sheetSelection = null;
       controls();
       queueDraw();
       return;
@@ -385,17 +391,129 @@ export function mountPlotWorkspace(
     local('');
     queueDraw();
   };
-  function zoom(factor, p) {
-    if (!view || sheet) return;
-    const focus = p || view.unproject({ x: (view.l + view.r) / 2, y: (view.t + view.b) / 2 });
-    const next = zoomView(view, focus, factor);
-    if (!validBounds(next) || next.xmax - next.xmin < 1e-12 || next.ymax - next.ymin < 1e-12) return;
+  function setCamera(next) {
+    const config = active().config;
+    if (
+      next &&
+      (!validBounds(next) ||
+        (config.xmode === 'log' && next.xmin <= 0) ||
+        (config.ymode === 'log' && next.ymin <= 0))
+    )
+      return;
     camera = next;
+    view = viewFor(config, viewport.clientWidth, viewport.clientHeight, camera);
+    hits = [];
+    lastPixel = null;
     queueDraw();
+  }
+  function applySheetCamera() {
+    const { x, y, zoom } = sheetCamera;
+    artwork.setAttribute('transform', 'translate(' + x + ' ' + y + ') scale(' + zoom + ')');
+  }
+  function pan(dx, dy) {
+    if (sheet) {
+      sheetCamera.x += dx;
+      sheetCamera.y += dy;
+      applySheetCamera();
+    } else if (view) setCamera(panView(view, dx, dy));
+  }
+  function zoom(factor, pixel) {
+    if (sheet) {
+      const next = Math.max(0.05, Math.min(32, sheetCamera.zoom * factor));
+      const ratio = next / sheetCamera.zoom;
+      const anchor = pixel || { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
+      sheetCamera = {
+        x: anchor.x + (sheetCamera.x - anchor.x) * ratio,
+        y: anchor.y + (sheetCamera.y - anchor.y) * ratio,
+        zoom: next,
+      };
+      applySheetCamera();
+    } else if (view) {
+      const anchor = pixel || { x: (view.l + view.r) / 2, y: (view.t + view.b) / 2 };
+      setCamera(zoomView(view, view.unproject(anchor), factor));
+    }
+  }
+  function fitPlotSelection(base) {
+    const curve = samples?.samples.get(selected),
+      mark = samples?.marks.get(selected);
+    const paths = [
+      ...(curve?.branches || []),
+      curve?.isolated || [],
+      ...(samples?.regions.get(selected) || []),
+      ...(mark?.paths || []),
+      [mark?.point, mark?.label],
+    ];
+    let left = Infinity,
+      right = -Infinity,
+      bottom = Infinity,
+      top = -Infinity;
+    for (const path of paths)
+      for (const point of path) {
+        if (!point) continue;
+        const x = base.worldX(point.x),
+          y = base.worldY(point.y);
+        if (!Number.isFinite(x + y)) continue;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        bottom = Math.min(bottom, y);
+        top = Math.max(top, y);
+      }
+    if (left === Infinity) return null;
+    const sx = base.right - base.left,
+      sy = base.top - base.bottom;
+    const factor = Math.max((right - left) / sx, (top - bottom) / sy, 0.1) * 1.12;
+    const x = (right + left) / 2,
+      y = (top + bottom) / 2;
+    return {
+      xmin: base.fromX(x - (sx * factor) / 2),
+      xmax: base.fromX(x + (sx * factor) / 2),
+      ymin: base.fromY(y - (sy * factor) / 2),
+      ymax: base.fromY(y + (sy * factor) / 2),
+    };
+  }
+  function viewAction(command) {
+    if (destroyed || gesture || pinch) return false;
+    if (command === 'zoom-in' || command === 'zoom-out') {
+      zoom(command === 'zoom-in' ? 1.3 : 1 / 1.3);
+      return true;
+    }
+    if (!['actual-size', 'fit', 'fit-selection'].includes(command)) return false;
+    const w = viewport.clientWidth,
+      h = viewport.clientHeight;
+    if (sheet) {
+      if (command === 'actual-size') zoom(96 / (2.54 * sheetScale * sheetCamera.zoom));
+      else {
+        sheetCamera = { x: 0, y: 0, zoom: 1 };
+        const id = document.activeElement?.closest?.('[data-panel]')?.dataset.panel || sheetSelection;
+        const bound =
+          command === 'fit-selection' &&
+          id &&
+          artwork.querySelector('[data-panel="' + CSS.escape(id) + '"]')?.getBBox();
+        if (bound && bound.width && bound.height) {
+          const k = Math.max(0.05, Math.min(32, (w - 48) / bound.width, (h - 48) / bound.height));
+          sheetCamera = {
+            x: w / 2 - (bound.x + bound.width / 2) * k,
+            y: h / 2 - (bound.y + bound.height / 2) * k,
+            zoom: k,
+          };
+        }
+        applySheetCamera();
+      }
+    } else {
+      const config = active().config,
+        base = viewFor(config, w, h);
+      if (command === 'actual-size') {
+        const now = view || base;
+        const nativeWidthPx = (now.pw * (base.right - base.left)) / (now.right - now.left);
+        zoom((config.width * 96) / (2.54 * nativeWidthPx));
+      } else setCamera(command === 'fit-selection' && selected ? fitPlotSelection(base) : null);
+    }
+    return true;
   }
   function drawSheet(w, h) {
     const focusedPanel = document.activeElement?.closest?.('[data-panel]')?.dataset.panel;
     artwork.replaceChildren();
+    applySheetCamera();
     overlay.replaceChildren();
     const panels = model.axes.map((axis, i) => ({ axis, i, c: effectiveConfig(model, axis) }));
     const xs = panels.map((p) => Number(p.c.xCm) || 0),
@@ -404,7 +522,10 @@ export function mountPlotWorkspace(
       hiX = Math.max(...panels.map((p, i) => xs[i] + p.c.width)),
       loY = Math.min(...ys),
       hiY = Math.max(...panels.map((p, i) => ys[i] + p.c.height));
-    const k = Math.min((w - 50) / Math.max(0.01, hiX - loX), (h - 50) / Math.max(0.01, hiY - loY));
+    const k = Math.max(
+      0.01,
+      Math.min((w - 50) / Math.max(0.01, hiX - loX), (h - 50) / Math.max(0.01, hiY - loY)),
+    );
     sheetScale = k;
     for (const [i, p] of panels.entries()) {
       const width = p.c.width * k,
@@ -503,6 +624,7 @@ export function mountPlotWorkspace(
       drawSheet(w, h);
       return;
     }
+    artwork.removeAttribute('transform');
     const a = active(),
       cfg = a.config;
     view = viewFor(cfg, w, h, camera);
@@ -900,27 +1022,106 @@ export function mountPlotWorkspace(
       return;
     }
   }
+  const objectAt = (target, hit) => {
+    const data = target?.closest?.(
+      '[data-pw-label],[data-pw-mark],[data-pw-curve],[data-pw-region]',
+    )?.dataset;
+    return (
+      data?.pwLabel || data?.pwMark || hit?.id || hit?.curveId || data?.pwCurve || data?.pwRegion || null
+    );
+  };
   const selectAt = (p, hit, target) => {
-    let id =
-      hit?.id ||
-      hit?.curveId ||
-      target?.closest?.('[data-pw-region]')?.getAttribute('data-pw-region') ||
-      null;
-    remember(id);
+    remember(objectAt(target, hit));
     queueDraw();
   };
+  function contextActions(e) {
+    if (sheet) {
+      const panel = e
+        ? e.target.closest?.('[data-panel]')
+        : document.activeElement?.closest?.('[data-panel]') ||
+          (sheetSelection && artwork.querySelector('[data-panel="' + CSS.escape(sheetSelection) + '"]'));
+      if (!panel) return [];
+      panel.focus({ preventScroll: true });
+      sheetSelection = panel.dataset.panel;
+      return [['Edit panel', () => choosePanel(panel.dataset.panel)]];
+    }
+    if (!view || !scene) return [];
+    const id =
+      !e || e.target.closest?.('[data-pw-handle]') ? selected : objectAt(e.target, findHits(mapPoint(e))[0]);
+    if (!id) return [];
+    remember(id);
+    queueDraw();
+    board.focus({ preventScroll: true });
+    const item = current();
+    if (!item) return [];
+    const kind = native().curves.some((c) => c.id === id)
+      ? 'curve'
+      : native().regions.some((r) => r.id === id)
+        ? 'region'
+        : 'mark';
+    return [
+      ['Edit ' + kind, guarded(editSelected)],
+      ['Construction actions', guarded(constructMenu)],
+      ['Delete ' + kind, guarded(remove)],
+    ];
+  }
+  function updatePinch() {
+    const [a, b] = touches.values();
+    if (!a || !b) return;
+    const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const span = Math.max(3, Math.hypot(a.x - b.x, a.y - b.y));
+    if (pinch) {
+      pan(center.x - pinch.center.x, center.y - pinch.center.y);
+      zoom(span / pinch.span, center);
+    } else {
+      if (gesture?.type === 'panel' && gesture.moved) {
+        artwork
+          .querySelector('[data-panel="' + CSS.escape(gesture.panelId) + '"]')
+          ?.removeAttribute('transform');
+      }
+      gesture = null;
+      board.removeAttribute('data-panning');
+      tempMark = null;
+      lastPixel = null;
+      hits = [];
+      if (!sheet) queueDraw();
+    }
+    pinch = { center, span };
+  }
   board.onpointerdown = guarded((e) => {
     if (e.button !== 0 && e.button !== 1) return;
+    if (e.button === 0 && e.ctrlKey && e.pointerType !== 'touch' && isMacPlatform()) return;
+    const p = mapPoint(e);
+    if (e.pointerType === 'touch') {
+      touches.set(e.pointerId, p);
+      board.setPointerCapture(e.pointerId);
+      if (touches.size >= 2 || pinch) {
+        updatePinch();
+        e.preventDefault();
+        return;
+      }
+    }
+    if (gesture) return;
+    if (spacePan || e.button === 1 || (!sheet && mode === 'pan')) {
+      spacePanel = null;
+      board.focus({ preventScroll: true });
+      board.setPointerCapture(e.pointerId);
+      gesture = { id: e.pointerId, type: 'pan', last: p };
+      board.setAttribute('data-panning', '');
+      e.preventDefault();
+      return;
+    }
     if (sheet) {
       const panel = e.target.closest('[data-panel]');
       if (panel && !gesture) {
         panel.focus({ preventScroll: true });
+        sheetSelection = panel.dataset.panel;
         gesture = {
           type: 'panel',
           id: e.pointerId,
           panelId: panel.dataset.panel,
           start: mapPoint(e),
-          scale: sheetScale,
+          scale: sheetScale * sheetCamera.zoom,
         };
         board.setPointerCapture(e.pointerId);
         e.preventDefault();
@@ -928,7 +1129,6 @@ export function mountPlotWorkspace(
       return;
     }
     if (!scene || !view) return;
-    const p = mapPoint(e);
     const handle = e.target.closest?.('[data-pw-handle]')?.getAttribute('data-pw-handle');
     const label = e.target.closest?.('[data-pw-label]')?.getAttribute('data-pw-label');
     board.focus({ preventScroll: true });
@@ -938,19 +1138,16 @@ export function mountPlotWorkspace(
     gesture = {
       id: e.pointerId,
       start: p,
-      view,
       target: e.target,
       hit,
       type:
-        e.button === 1 || mode === 'pan'
-          ? 'pan'
-          : mode === 'select' && handle != null
-            ? 'handle'
-            : mode === 'select' && label
-              ? 'label'
-              : mode === 'select' && mark
-                ? 'move'
-                : 'click',
+        mode === 'select' && handle != null
+          ? 'handle'
+          : mode === 'select' && label
+            ? 'label'
+            : mode === 'select' && mark
+              ? 'move'
+              : 'click',
       handle: handle == null ? null : Number(handle),
       label,
       mark,
@@ -960,19 +1157,33 @@ export function mountPlotWorkspace(
     e.preventDefault();
   });
   board.onpointermove = guarded((e) => {
+    const p = mapPoint(e);
+    if (touches.has(e.pointerId)) {
+      touches.set(e.pointerId, p);
+      if (pinch) {
+        updatePinch();
+        return;
+      }
+    }
+    if (gesture?.type === 'pan' && gesture.id === e.pointerId) {
+      pan(p.x - gesture.last.x, p.y - gesture.last.y);
+      gesture.last = p;
+      return;
+    }
     if (sheet && gesture?.type === 'panel' && e.pointerId === gesture.id) {
-      const p = mapPoint(e),
-        dx = p.x - gesture.start.x,
+      const dx = p.x - gesture.start.x,
         dy = p.y - gesture.start.y;
       if (Math.hypot(dx, dy) > 3) gesture.moved = true;
       if (gesture.moved)
         artwork
           .querySelector('[data-panel="' + CSS.escape(gesture.panelId) + '"]')
-          ?.setAttribute('transform', 'translate(' + dx + ' ' + dy + ')');
+          ?.setAttribute(
+            'transform',
+            'translate(' + dx / sheetCamera.zoom + ' ' + dy / sheetCamera.zoom + ')',
+          );
       return;
     }
     if (sheet || !view || !scene) return;
-    const p = mapPoint(e);
     if (!gesture) {
       updateHits(p);
       return;
@@ -981,12 +1192,7 @@ export function mountPlotWorkspace(
     const dx = p.x - gesture.start.x,
       dy = p.y - gesture.start.y;
     if (Math.hypot(dx, dy) > 3) gesture.moved = true;
-    if (gesture.type === 'pan' && gesture.moved) {
-      camera = panView(gesture.view, dx, dy);
-      hits = [];
-      lastPixel = null;
-      queueDraw();
-    } else if (gesture.type === 'move' && gesture.moved) {
+    if (gesture.type === 'move' && gesture.moved) {
       hits = magnet ? findHits(p).filter((h) => h.id !== gesture.mark.id) : [];
       hitIndex = 0;
       lastPixel = p;
@@ -1010,6 +1216,11 @@ export function mountPlotWorkspace(
     }
   });
   board.onpointerup = guarded((e) => {
+    touches.delete(e.pointerId);
+    if (pinch) {
+      if (!touches.size) pinch = null;
+      return;
+    }
     if (!gesture || e.pointerId !== gesture.id) return;
     const g = gesture;
     gesture = null;
@@ -1023,6 +1234,7 @@ export function mountPlotWorkspace(
       return;
     }
     if (g.type === 'pan') {
+      board.removeAttribute('data-panning');
       tempMark = null;
       return;
     }
@@ -1078,11 +1290,18 @@ export function mountPlotWorkspace(
     else collect(p, g.hit);
     paintOverlay();
   });
-  board.onpointercancel = () => {
-    gesture = null;
-    tempMark = null;
-    queueDraw();
-  };
+  function abortPointer(e) {
+    touches.delete(e.pointerId);
+    if (pinch && !touches.size) pinch = null;
+    if (gesture?.id === e.pointerId) {
+      board.removeAttribute('data-panning');
+      gesture = null;
+      tempMark = null;
+      queueDraw();
+    }
+  }
+  board.onpointercancel = abortPointer;
+  board.onlostpointercapture = abortPointer;
   board.onpointerleave = () => {
     if (!gesture) {
       lastPixel = null;
@@ -1094,17 +1313,35 @@ export function mountPlotWorkspace(
   board.ondblclick = guarded(() => {
     if (mode === 'select' && selected) editSelected();
   });
-  board.addEventListener(
-    'wheel',
-    (e) => {
-      if (sheet || !view) return;
-      e.preventDefault();
-      zoom(Math.exp(-Math.max(-70, Math.min(70, e.deltaY)) * 0.005), view.unproject(mapPoint(e)));
-    },
-    { passive: false },
-  );
+  const detachGestures = attachViewportGestures(board, {
+    active: () => !destroyed && (sheet || !!view) && !gesture && !pinch,
+    pan,
+    zoom: (factor, center) => zoom(factor, mapPoint({ clientX: center.x, clientY: center.y })),
+  });
+  const stopSpace = () => {
+    spacePan = false;
+    spacePanel = null;
+    board.removeAttribute('data-space-pan');
+  };
+  board.onkeyup = (e) => {
+    if (e.key !== ' ') return;
+    const panel = spacePanel;
+    stopSpace();
+    if (sheet && panel) choosePanel(panel);
+  };
+  board.addEventListener('focusout', (e) => {
+    if (!board.contains(e.relatedTarget)) stopSpace();
+  });
+  window.addEventListener('blur', stopSpace);
   board.onkeydown = guarded((e) => {
-    if (e.ctrlKey || e.metaKey) return;
+    if (e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (e.key === ' ') {
+      e.preventDefault();
+      if (!spacePan && sheet) spacePanel = e.target.closest?.('[data-panel]')?.dataset.panel || null;
+      spacePan = true;
+      board.setAttribute('data-space-pan', '');
+      return;
+    }
     if (sheet) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -1113,7 +1350,7 @@ export function mountPlotWorkspace(
       }
       const id = e.target.closest('[data-panel]')?.dataset.panel;
       if (!id) return;
-      if (e.key === 'Enter' || e.key === ' ') {
+      if (e.key === 'Enter') {
         e.preventDefault();
         choosePanel(id);
       } else if (['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
@@ -1421,6 +1658,8 @@ export function mountPlotWorkspace(
   controls();
   queueDraw();
   return {
+    viewAction,
+    contextActions,
     getAxisIndex: () => model.axes.findIndex((a) => a.id === axisId),
     update(next) {
       if (destroyed) return;
@@ -1443,6 +1682,9 @@ export function mountPlotWorkspace(
     },
     destroy() {
       destroyed = true;
+      detachGestures();
+      window.removeEventListener('blur', stopSpace);
+      touches.clear();
       resetWorker();
       cancelAnimationFrame(frame);
       clearTimeout(featureTimer);

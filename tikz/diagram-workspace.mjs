@@ -1,5 +1,6 @@
 import { el, button, modal } from './dom.mjs';
 import { drawDiagram } from './diagram-display.mjs';
+import { attachViewportGestures, isMacPlatform } from './viewport-gestures.mjs';
 import {
   diagramSubset,
   duplicate,
@@ -31,7 +32,7 @@ const help = {
   select: 'Double-click a cell to place an object. Drag a connector to draw an arrow.',
   object: 'Choose a cell and enter its LaTeX label.',
   arrow: 'Choose a source, then a target. An arrow can be an endpoint.',
-  pan: 'Drag to pan. Scroll or pinch to zoom.',
+  pan: 'Drag or scroll to pan. Pinch to zoom.',
 };
 export function mountDiagramWorkspace(host, options) {
   let model = options.model,
@@ -361,6 +362,49 @@ export function mountDiagramWorkspace(host, options) {
     zoom = 1;
     queue();
   }
+  function viewAction(command) {
+    if (!camera || editing || dialog?.open || gesture || pinch) return false;
+    if (command === 'fit-selection' && selection.size) {
+      const bounds = [...board.querySelectorAll('[data-diagram-id]')]
+        .filter((g) => selection.has(g.dataset.diagramId))
+        .map((g) => g.getBBox());
+      if (bounds.length) {
+        const x = Math.min(...bounds.map((b) => b.x)),
+          y = Math.min(...bounds.map((b) => b.y));
+        fitTo(
+          {
+            x,
+            y,
+            width: Math.max(...bounds.map((b) => b.x + b.width)) - x,
+            height: Math.max(...bounds.map((b) => b.y + b.height)) - y,
+          },
+          3,
+        );
+        queue();
+        return true;
+      }
+    }
+    if (command === 'fit' || command === 'fit-selection') fit();
+    else if (command === 'actual-size') setZoom(1);
+    else if (command === 'zoom-in') setZoom(zoom * 1.25);
+    else if (command === 'zoom-out') setZoom(zoom / 1.25);
+    else return false;
+    return true;
+  }
+  function contextActions(e) {
+    const hit = e?.target.closest?.('[data-diagram-id], [data-dw-item]');
+    const id = hit?.dataset.diagramId || hit?.dataset.dwItem;
+    if ((e && !active(id)) || finishEditor(true, false) === false) return [];
+    if (id && !selection.has(id)) select([id], true);
+    if (!selection.size) return [];
+    if (hit) labelIndex = Number(hit.dataset.diagramLabel) || 0;
+    board.focus({ preventScroll: true });
+    const actions = [];
+    if (only()) actions.push(['Edit label', () => startEditor(only().id)], ['Properties', openProperties]);
+    if ([...selection].some((i) => active(i)?.from != null)) actions.push(['Reverse arrows', reverse]);
+    actions.push(['Duplicate selection', duplicateSelected], ['Delete selection', removeSelected]);
+    return actions.map(([label, fn]) => [label, guard(fn)]);
+  }
   function viewBox() {
     const rect = stage.getBoundingClientRect();
     box = { w: Math.max(1, rect.width), h: Math.max(1, rect.height) };
@@ -369,10 +413,9 @@ export function mountDiagramWorkspace(host, options) {
       h = box.h / zoom;
     board.setAttribute('viewBox', [camera.x - w / 2, camera.y - h / 2, w, h].join(' '));
   }
-  function fitTo(bounds) {
+  function fitTo(bounds, limit = box.w > 660 ? 1.75 : 1.5) {
     const b = bounds || { x: -45, y: -40, width: 90, height: 80 };
     camera = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
-    const limit = box.w > 660 ? 1.75 : 1.5;
     zoom = clamp(
       Math.min(limit, (box.w - 58) / Math.max(1, b.width), (box.h - 58) / Math.max(1, b.height)),
       0.08,
@@ -724,6 +767,7 @@ export function mountDiagramWorkspace(host, options) {
   }
   board.onpointerdown = guard((e) => {
     if (e.button !== 0 && e.button !== 1) return;
+    if (e.button === 0 && e.ctrlKey && e.pointerType !== 'touch' && isMacPlatform()) return;
     if (!scene) return;
     if (finishEditor(true, false) === false) return;
     board.focus({ preventScroll: true });
@@ -747,6 +791,7 @@ export function mountDiagramWorkspace(host, options) {
     cursor = { ...cell };
     if (e.button === 1 || mode === 'pan' || space) {
       gesture = { ...base, kind: 'pan', camera: { ...camera } };
+      e.preventDefault();
       return;
     }
     if (handle) {
@@ -760,7 +805,7 @@ export function mountDiagramWorkspace(host, options) {
     } else if (mode === 'object') gesture = { ...base, kind: 'place' };
     else if (id) {
       const wasSelected = selection.has(id);
-      if (e.shiftKey) {
+      if (e.shiftKey || e.metaKey) {
         const next = new Set(selection);
         wasSelected ? next.delete(id) : next.add(id);
         select(next);
@@ -773,11 +818,11 @@ export function mountDiagramWorkspace(host, options) {
         kind: obj?.row != null ? 'move' : label ? 'label' : 'edge',
         labelIndex,
         wasSelected,
-        shift: e.shiftKey,
+        shift: e.shiftKey || e.metaKey,
         originalScene: scene,
       };
     } else {
-      gesture = { ...base, kind: 'marquee', extend: e.shiftKey, initial: new Set(selection) };
+      gesture = { ...base, kind: 'marquee', extend: e.shiftKey || e.metaKey, initial: new Set(selection) };
     }
     e.preventDefault();
     queue();
@@ -961,17 +1006,15 @@ export function mountDiagramWorkspace(host, options) {
   board.onlostpointercapture = (e) => {
     if (gesture?.pointer === e.pointerId) abortPointer(e);
   };
-  board.addEventListener(
-    'wheel',
-    (e) => {
-      e.preventDefault();
-      if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
-        camera.x += (e.deltaX || e.deltaY) / zoom;
-        queue();
-      } else setZoom(zoom * Math.exp(-clamp(e.deltaY, -180, 180) * 0.0028), pos(e));
+  const detachGestures = attachViewportGestures(board, {
+    active: () => !dead && !!camera && !editing && !dialog?.open && !gesture && !pinch,
+    pan(dx, dy) {
+      camera.x -= dx / zoom;
+      camera.y -= dy / zoom;
+      queue();
     },
-    { passive: false },
-  );
+    zoom: (factor, center) => setZoom(zoom * factor, center),
+  });
 
   function ensureVisible(p) {
     if (!p || !camera) return;
@@ -1104,6 +1147,7 @@ export function mountDiagramWorkspace(host, options) {
   root.onkeyup = (e) => {
     if (e.key === ' ') stopSpace();
   };
+  window.addEventListener('blur', stopSpace);
   root.addEventListener('focusout', (e) => {
     if (!root.contains(e.relatedTarget)) stopSpace();
   });
@@ -1158,6 +1202,8 @@ export function mountDiagramWorkspace(host, options) {
   setMode(mode);
   render();
   return {
+    viewAction,
+    contextActions,
     update(next, settings = {}) {
       if (dead) return;
       finishEditor(false, false);
@@ -1171,6 +1217,8 @@ export function mountDiagramWorkspace(host, options) {
     },
     destroy() {
       dead = true;
+      detachGestures();
+      window.removeEventListener('blur', stopSpace);
       editing = null;
       if (dialog?.open) dialog.close();
       resize.disconnect();

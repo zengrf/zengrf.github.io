@@ -47,6 +47,8 @@ export const commands = [
     'Grid settings',
     'background spacing thickness width opacity square triangular hexagonal honeycomb dots',
   ],
+  ['zoom-in', 'Zoom in'],
+  ['zoom-out', 'Zoom out'],
   ['fit', 'Fit figure'],
   ['actual-size', 'Actual size'],
   ['fit-selection', 'Fit selection'],
@@ -69,5 +71,5 @@ export const commands = [
   ['finish', 'Finish path'],
   ['snap-options', 'Snapping settings', 'contacts geometry grid guides magnet'],
   ['about', 'About and source code', 'open source github license'],
-  ['keys', 'Keyboard shortcuts'],
+  ['keys', 'Gestures and shortcuts', 'Mac trackpad mouse keyboard navigation help pan zoom shortcuts'],
 ];

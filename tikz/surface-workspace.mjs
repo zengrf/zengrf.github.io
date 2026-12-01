@@ -1,5 +1,7 @@
 import { button, el, field, modal } from './dom.mjs';
 import { surfacePresets, surfaceDefaults, surfaceScene } from './surface-model.mjs';
+import { attachViewportGestures, isMacPlatform } from './viewport-gestures.mjs';
+import { openViewportMenu } from './viewport-menu.mjs';
 
 const ns = 'http://www.w3.org/2000/svg';
 const byId = new Map(surfacePresets.map((p) => [p.id, p]));
@@ -21,7 +23,6 @@ function renderSurface(board, model, arrowId, interactive) {
     h = Math.max(0.1, b.top - b.bottom);
   const dim = Math.max(w, h),
     margin = dim * 0.11;
-  board.setAttribute('viewBox', [b.left - margin, -b.top - margin, w + 2 * margin, h + 2 * margin].join(' '));
   const defs = svg('defs', {}),
     marker = svg('marker', {
       id: arrowId,
@@ -67,6 +68,7 @@ function renderSurface(board, model, arrowId, interactive) {
     labels.append(text);
   }
   board.replaceChildren(defs, grid, labels);
+  return { x: b.left + w / 2, y: -b.top + h / 2, w: w + 2 * margin, h: h + 2 * margin };
 }
 
 // The same controls edit a live native figure or an uncommitted insertion draft.
@@ -78,7 +80,13 @@ export function mountSurfaceWorkspace(
     lastGood = { ...initial },
     saved = { ...initial },
     frame = 0,
-    drag = null;
+    drag = null,
+    pinch = null,
+    twist = null,
+    spaceDown = false,
+    fitBox;
+  const viewport = { zoom: 1, dx: 0, dy: 0 };
+  const touches = new Map();
   const arrowId = 'surface-axis-' + ++sequence;
   const main = el('section', { class: 'surface-workspace', 'aria-label': 'Surface plot editor' });
   const select = el(
@@ -99,7 +107,8 @@ export function mountSurfaceWorkspace(
     role: 'application',
     tabindex: 0,
     'aria-label': 'Surface plot canvas',
-    'aria-description': 'Drag or use the arrow keys to rotate.',
+    'aria-description':
+      'Drag or use arrow keys to orbit. Scroll or Space-drag to pan. Pinch to zoom. Press F to fit.',
   });
   const eq = el('output', { class: 'surface-equation', 'aria-label': 'Surface equation' });
   const error = el('p', { class: 'surface-error', role: 'alert', hidden: true });
@@ -113,9 +122,48 @@ export function mountSurfaceWorkspace(
     error.hidden = !err;
     error.textContent = err?.message || '';
   }
+  function applyViewport() {
+    if (!fitBox) return;
+    const w = fitBox.w / viewport.zoom,
+      h = fitBox.h / viewport.zoom;
+    board.setAttribute(
+      'viewBox',
+      [fitBox.x + viewport.dx * fitBox.w - w / 2, fitBox.y + viewport.dy * fitBox.h - h / 2, w, h].join(' '),
+    );
+  }
+  function pan(dx, dy) {
+    const matrix = board.getScreenCTM();
+    if (!fitBox || !matrix) return;
+    const vector = new DOMPoint(dx, dy, 0, 0).matrixTransform(matrix.inverse());
+    viewport.dx -= vector.x / fitBox.w;
+    viewport.dy -= vector.y / fitBox.h;
+    applyViewport();
+  }
+  function zoom(factor, center) {
+    const matrix = board.getScreenCTM();
+    if (!fitBox || !matrix) return;
+    const next = clamp(viewport.zoom * factor, 0.125, 32),
+      ratio = 1 - viewport.zoom / next,
+      anchor = new DOMPoint(center.x, center.y).matrixTransform(matrix.inverse());
+    viewport.dx += ((anchor.x - fitBox.x) / fitBox.w - viewport.dx) * ratio;
+    viewport.dy += ((anchor.y - fitBox.y) / fitBox.h - viewport.dy) * ratio;
+    viewport.zoom = next;
+    applyViewport();
+  }
+  function viewAction(command) {
+    if (['fit', 'fit-selection', 'actual-size'].includes(command)) {
+      Object.assign(viewport, { zoom: 1, dx: 0, dy: 0 });
+      applyViewport();
+    } else if (command === 'zoom-in' || command === 'zoom-out') {
+      const rect = board.getBoundingClientRect();
+      zoom(command === 'zoom-in' ? 1.25 : 0.8, { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+    } else return false;
+    return true;
+  }
   function paint(interactive = false) {
     try {
-      renderSurface(board, model, arrowId, interactive);
+      fitBox = renderSurface(board, model, arrowId, interactive);
+      applyViewport();
       lastGood = { ...model };
       eq.textContent = model.id === 'custom-graph' ? 'z = ' + model.expression : byId.get(model.id).equation;
       problem(null);
@@ -129,7 +177,7 @@ export function mountSurfaceWorkspace(
     if (!frame)
       frame = requestAnimationFrame(() => {
         frame = 0;
-        paint(Boolean(drag));
+        paint(drag?.kind === 'orbit' || twist !== null);
       });
   }
   function commit() {
@@ -224,31 +272,104 @@ export function mountSurfaceWorkspace(
       range('elevation', 'Elevation', -89, 89, '°'),
       range('grid', 'Grid density', 3, 16),
       el('label', { class: 'surface-axes' }, axes, 'Coordinate axes'),
-      button('Reset view', () => {
-        const defaults = surfaceDefaults(model.id);
-        model = { ...model, azimuth: defaults.azimuth, elevation: defaults.elevation };
-        syncView();
-        commit();
-      }),
+      el(
+        'div',
+        { class: 'surface-view-actions' },
+        button('Fit view', () => viewAction('fit'), {
+          title: 'Center the current surface and fit it to the canvas',
+        }),
+        button('Reset view', resetView, { title: 'Restore the default orientation and fit the surface' }),
+      ),
     );
   }
   function syncView() {
     for (const sync of ranges.values()) sync();
   }
+  function resetView() {
+    const defaults = surfaceDefaults(model.id);
+    model = { ...model, azimuth: defaults.azimuth, elevation: defaults.elevation };
+    syncView();
+    viewAction('fit');
+    commit();
+  }
   select.onchange = () => {
     model = surfaceDefaults(select.value);
+    viewAction('fit');
     controls();
     commit();
   };
+  const detachGestures = attachViewportGestures(board, {
+    pan,
+    zoom,
+    rotate(degrees) {
+      twist = (twist ?? model.azimuth) + degrees;
+      model = { ...model, azimuth: angle(twist) };
+      syncView();
+      schedule();
+    },
+    active: () => !drag,
+  });
+  function finishTwist() {
+    if (twist === null) return;
+    twist = null;
+    commit();
+  }
+  // The adapter applies the final rotation before these listeners run.
+  board.addEventListener('gestureend', finishTwist);
+  document.addEventListener('gestureend', finishTwist);
+  window.addEventListener('blur', finishTwist);
+  function touchPair() {
+    const [a, b] = touches.values();
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(b.x - a.x, b.y - a.y) };
+  }
+  function cancelOrbit() {
+    if (drag?.kind !== 'orbit') return;
+    model = { ...model, azimuth: drag.az, elevation: drag.el };
+    syncView();
+    schedule();
+  }
   board.onpointerdown = (e) => {
-    if (e.button !== 0 || drag) return;
-    drag = { x: e.clientX, y: e.clientY, az: model.azimuth, el: model.elevation, id: e.pointerId };
+    if (![0, 1].includes(e.button) || (e.button === 0 && e.ctrlKey && isMacPlatform())) return;
+    if (e.pointerType === 'touch') {
+      if (touches.size >= 2 || (drag && !touches.size)) return;
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    } else if (drag || touches.size) return;
     board.setPointerCapture(e.pointerId);
     board.focus({ preventScroll: true });
     e.preventDefault();
+    if (touches.size === 2) {
+      cancelOrbit();
+      drag = null;
+      pinch = touchPair();
+      return;
+    }
+    drag = {
+      kind: e.button === 1 || spaceDown ? 'pan' : 'orbit',
+      x: e.clientX,
+      y: e.clientY,
+      az: model.azimuth,
+      el: model.elevation,
+      id: e.pointerId,
+    };
   };
   board.onpointermove = (e) => {
+    if (touches.has(e.pointerId)) {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch) {
+        const next = touchPair();
+        pan(next.x - pinch.x, next.y - pinch.y);
+        if (next.distance > 0 && pinch.distance > 0) zoom(next.distance / pinch.distance, next);
+        pinch = next;
+        return;
+      }
+    }
     if (!drag || drag.id !== e.pointerId) return;
+    if (drag.kind === 'pan') {
+      pan(e.clientX - drag.x, e.clientY - drag.y);
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      return;
+    }
     model = {
       ...model,
       azimuth: angle(drag.az + (e.clientX - drag.x) * 0.55),
@@ -257,37 +378,80 @@ export function mountSurfaceWorkspace(
     syncView();
     schedule();
   };
-  board.onpointerup = (e) => {
-    if (drag?.id === e.pointerId) {
-      drag = null;
-      commit();
-    }
+  function finishPointer(e, cancelled) {
+    if (touches.delete(e.pointerId)) pinch = null;
+    if (drag?.id !== e.pointerId) return;
+    const orbit = drag.kind === 'orbit';
+    if (cancelled) cancelOrbit();
+    drag = null;
+    if (orbit && !cancelled) commit();
+  }
+  board.onpointerup = (e) => finishPointer(e, false);
+  board.onlostpointercapture = board.onpointercancel = (e) => finishPointer(e, true);
+  board.onauxclick = (e) => {
+    if (e.button === 1) e.preventDefault();
   };
-  board.onlostpointercapture = board.onpointercancel = (e) => {
-    if (drag?.id === e.pointerId) {
-      model = { ...model, azimuth: drag.az, elevation: drag.el };
-      drag = null;
-      syncView();
-      schedule();
-    }
-  };
+  if (embedding)
+    board.oncontextmenu = (e) => {
+      e.preventDefault();
+      const rect = board.getBoundingClientRect();
+      const at =
+        e.clientX || e.clientY
+          ? { x: e.clientX, y: e.clientY }
+          : { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      openViewportMenu(board, at, [
+        ['Fit view', () => viewAction('fit')],
+        ['Actual size', () => viewAction('actual-size')],
+        ['Zoom in', () => zoom(1.25, at)],
+        ['Zoom out', () => zoom(0.8, at)],
+      ]);
+    };
+  function holdSpace(e) {
+    if (e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (
+      document.activeElement !== board &&
+      (!board.matches(':hover') || e.target.closest?.('input, textarea, select, button, [contenteditable]'))
+    )
+      return;
+    if (document.querySelector('dialog[open]') && !board.closest('dialog[open]')) return;
+    spaceDown = true;
+    e.preventDefault();
+  }
+  function releaseSpace(e) {
+    if (e.type === 'blur' || e.key === ' ') spaceDown = false;
+  }
+  window.addEventListener('keydown', holdSpace);
+  window.addEventListener('keyup', releaseSpace);
+  window.addEventListener('blur', releaseSpace);
   board.onkeydown = (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if ((mod && !embedding) || e.altKey || e.isComposing) return;
+    const command = {
+      f: mod ? null : 'fit',
+      '+': 'zoom-in',
+      '=': 'zoom-in',
+      '-': 'zoom-out',
+      0: 'actual-size',
+    }[e.key.toLowerCase()];
+    if (command) {
+      viewAction(command);
+      e.preventDefault();
+      return;
+    }
+    if (mod) return;
     const step = e.shiftKey ? 15 : 5;
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) return;
     e.preventDefault();
-    if (e.key === 'Home') {
-      const defaults = surfaceDefaults(model.id);
-      model = { ...model, azimuth: defaults.azimuth, elevation: defaults.elevation };
-    } else
-      model = {
-        ...model,
-        azimuth: angle(model.azimuth + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0)),
-        elevation: clamp(
-          model.elevation + (e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0),
-          -89,
-          89,
-        ),
-      };
+    if (e.key === 'Home') return resetView();
+    model = {
+      ...model,
+      azimuth: angle(model.azimuth + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0)),
+      elevation: clamp(
+        model.elevation + (e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0),
+        -89,
+        89,
+      ),
+    };
     syncView();
     commit();
   };
@@ -298,7 +462,11 @@ export function mountSurfaceWorkspace(
   controls();
   paint();
   return {
+    viewAction,
     update(next) {
+      if (next.id !== model.id) viewAction('fit');
+      drag = pinch = twist = null;
+      touches.clear();
       model = { ...next };
       saved = { ...next };
       controls();
@@ -310,6 +478,13 @@ export function mountSurfaceWorkspace(
     },
     destroy() {
       if (frame) cancelAnimationFrame(frame);
+      detachGestures();
+      board.removeEventListener('gestureend', finishTwist);
+      document.removeEventListener('gestureend', finishTwist);
+      window.removeEventListener('blur', finishTwist);
+      window.removeEventListener('keydown', holdSpace);
+      window.removeEventListener('keyup', releaseSpace);
+      window.removeEventListener('blur', releaseSpace);
       main.remove();
     },
   };

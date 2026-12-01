@@ -24,6 +24,9 @@ import { surfacePresets, surfaceTeX } from './surface-model.mjs';
 import { emptyDiagram } from './diagram-examples.mjs';
 import { diagramLink, looksLikeDiagramLink, readDiagramLink } from './diagram-links.mjs';
 import { diagramMacros } from './diagram-macros.mjs';
+import { attachProofViewport } from './proof-viewport.mjs';
+import { openViewportMenu } from './viewport-menu.mjs';
+import { isMacPlatform } from './viewport-gestures.mjs';
 import { createCanvas, presetAt } from './canvas.mjs';
 import { shapePresets, presetById } from './shape-presets.mjs';
 import { openShapePicker, shapeThumbnail } from './shape-picker.mjs';
@@ -82,10 +85,14 @@ let previewTimer = 0,
   previewUrl,
   lastRenderedSource;
 let inspectorWanted = false,
-  specialView = false,
-  compiledScale = null;
+  specialView = false;
 const compiledBoard = el('div', { class: 'compiled-board', hidden: true });
-const compiledFigure = el('div', { class: 'compiled-figure' }),
+const compiledFigure = el('div', {
+    class: 'compiled-figure',
+    tabindex: 0,
+    role: 'region',
+    'aria-label': 'Compiled figure viewport',
+  }),
   boardControls = el('div', { class: 'compiled-tools' });
 compiledBoard.append(compiledFigure, boardControls);
 $('#canvas').after(compiledBoard);
@@ -200,7 +207,7 @@ function focusWorkspace() {
   const target = visualSession
     ? visualHost.querySelector('[role="application"]')
     : specialView
-      ? boardControls.querySelector('button')
+      ? compiledFigure
       : $('#canvas');
   target?.focus({ preventScroll: true });
 }
@@ -1062,6 +1069,7 @@ function editLabel(id) {
   input.select();
 }
 const canvas = createCanvas($('#canvas'), {
+  reservedNodeNames,
   onChange: sceneChange,
   onSelect: (ids) => {
     if (initialized) select(ids);
@@ -1091,6 +1099,7 @@ async function showDocument(next, save = true, boot = false) {
   const turn = ++documentSwitch;
   if (!boot) await startup;
   if (initialized) {
+    if (document.activeElement === $('#document-title')) document.activeElement.blur();
     await flushSave();
     if (turn !== documentSwitch) return;
     if (storageFailed && dirty && backedUp !== generation) {
@@ -1131,7 +1140,7 @@ async function showDocument(next, save = true, boot = false) {
   changeTool('select', false);
   for (const panel of ['source', 'preview', 'inspector']) setPanels(panel, false);
   specialView = false;
-  compiledScale = null;
+  proofViewport.reset();
   compiledBoard.hidden = true;
   compiledFigure.replaceChildren();
   $('#preview').replaceChildren();
@@ -1237,12 +1246,14 @@ async function refreshPreview() {
 }
 function displayPage(index) {
   if (!svgPages[index]) return;
+  if (index !== activePage) proofViewport.center();
   activePage = index;
   const img = el('img', { alt: 'Compiled TeX, page ' + (index + 1) });
   const url = URL.createObjectURL(new Blob([svgPages[index]], { type: 'image/svg+xml' }));
   img.src = url;
   const art = img.cloneNode();
-  art.onload = () => sizeCompiledFigure();
+  art.draggable = false;
+  art.onload = () => proofViewport.draw();
   compiledFigure.replaceChildren(art);
   $('#preview').replaceChildren(img);
   for (const [parent, where] of [
@@ -1264,39 +1275,29 @@ function displayPage(index) {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = url;
 }
-function sizeCompiledFigure(command) {
-  const img = compiledFigure.querySelector('img');
-  if (!specialView || !img?.naturalWidth || !img.naturalHeight) return;
-  const padding = 2 * (parseFloat(getComputedStyle(img).paddingLeft) + 1);
-  const fit = Math.max(
-    0.05,
-    Math.min(
-      (compiledFigure.clientWidth * 0.85 - padding) / img.naturalWidth,
-      (compiledFigure.clientHeight * 0.85 - padding) / img.naturalHeight,
-    ),
-  );
-  if (command === 'fit' || command === 'fit-selection') compiledScale = null;
-  if (command === 'actual-size') compiledScale = 1;
-  if (command === 'zoom-in' || command === 'zoom-out')
-    compiledScale = Math.min(
-      32,
-      Math.max(0.05, (compiledScale ?? fit) * (command === 'zoom-in' ? 1.25 : 0.8)),
-    );
-  const scale = compiledScale ?? fit;
-  img.style.width = img.naturalWidth * scale + padding + 'px';
-  img.style.height = img.naturalHeight * scale + padding + 'px';
-  $('#zoom-level').textContent = Math.round(scale * 100) + '%';
-}
-new ResizeObserver(() => sizeCompiledFigure()).observe(compiledFigure);
-compiledFigure.addEventListener(
-  'wheel',
-  (e) => {
-    if (!(e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
-    sizeCompiledFigure(e.deltaY < 0 ? 'zoom-in' : 'zoom-out');
+const proofViewport = attachProofViewport(compiledFigure, {
+  active: () => specialView,
+  onScale: (scale) => {
+    $('#zoom-level').textContent = Math.round(scale * 100) + '%';
   },
-  { passive: false },
-);
+});
+compiledFigure.addEventListener('keydown', (e) => {
+  if (
+    e.isComposing ||
+    e.defaultPrevented ||
+    e.metaKey ||
+    e.ctrlKey ||
+    e.altKey ||
+    e.shiftKey ||
+    svgPages.length < 2
+  )
+    return;
+  const step = { PageUp: -1, PageDown: 1 }[e.key];
+  if (step) {
+    e.preventDefault();
+    displayPage(Math.max(0, Math.min(svgPages.length - 1, activePage + step)));
+  }
+});
 function geometryTarget(preferred) {
   const src = activeSource(),
     pictures = editablePictures(src);
@@ -1425,7 +1426,9 @@ function refreshBackground() {
   }
   buttons.push(button('Edit source', () => setPanels('source', true)));
   boardControls.replaceChildren(...buttons);
-  compiledFigure.ondblclick = () => buttons[0].click();
+  compiledFigure.ondblclick = (event) => {
+    if (event.button === 0 && !event.ctrlKey) boardControls.querySelector('button')?.click();
+  };
   for (const b of drawingTools)
     b.disabled = !!visualSession || (specialView && !buttons.some((b) => b.textContent === 'Edit shapes'));
   for (const b of document.querySelectorAll(
@@ -1575,7 +1578,9 @@ const documentActions = new Set([
   'about',
   'keys',
 ]);
+const viewCommands = new Set(['fit', 'fit-selection', 'actual-size', 'zoom-in', 'zoom-out']);
 function commandAvailable(command) {
+  if (viewCommands.has(command)) return !visualSession || !!visualSession.instance?.viewAction;
   if (documentActions.has(command) || command.startsWith('shape:')) return true;
   if (visualSession) return false;
   if (specialView)
@@ -2008,21 +2013,7 @@ async function action(command, options = {}) {
         await insertDiagram();
         break;
       case 'keys':
-        modal(
-          'Keyboard shortcuts',
-          el(
-            'dl',
-            { class: 'shortcut-list' },
-            ...Object.entries({
-              Tools:
-                'V Select · H Pan · S Shapes · P Point · L Line · A Arrow · C Circle · R Rectangle · B Curve · T Label',
-              Canvas: 'Space-drag to pan · arrow keys to nudge · Esc to cancel',
-              Actions: '/ or Ctrl/⌘ K',
-              History: 'Ctrl/⌘ Z · Shift Ctrl/⌘ Z',
-              Files: 'Ctrl/⌘ S downloads a portable project',
-            }).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]),
-          ),
-        );
+        gestureGuide();
         break;
       case 'precision':
         precision({ length: 1, angle: 0 });
@@ -2032,7 +2023,8 @@ async function action(command, options = {}) {
       case 'fit':
       case 'fit-selection':
       case 'actual-size':
-        if (specialView) sizeCompiledFigure(command);
+        if (visualSession) visualSession.instance?.viewAction?.(command);
+        else if (specialView) proofViewport.viewAction(command);
         else canvas.action(command);
         break;
       default:
@@ -2196,50 +2188,141 @@ document.addEventListener('paste', (e) => {
       .catch((error) => info(error.message));
   }
 });
+const boardSelector = '#canvas, .compiled-figure, .dw-board, .pw-viewport > svg, .surface-board';
+function contextMenu(event, keyboard = false) {
+  const board = event.target.closest?.(boardSelector);
+  if (!board || isInput(event.target) || document.querySelector('dialog[open]')) return false;
+  const rect = board.getBoundingClientRect();
+  const point = keyboard
+    ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    : { x: event.clientX, y: event.clientY };
+  const entries = [];
+  const add = (label, command) => entries.push([label, () => action(command)]);
+  if (board.id === 'canvas' && !visualSession && !specialView) {
+    if (!keyboard) canvas.contextSelection(event);
+    const chosen = selectedObjects(),
+      editable = chosen.filter((o) => !o.locked);
+    if (chosen.length) {
+      if (chosen.length === 1 && !chosen[0].locked)
+        entries.push([chosen[0].image ? 'Image properties…' : 'Edit label…', () => editLabel(chosen[0].id)]);
+      add('Copy selection as TikZ', 'copy-selection');
+      if (editable.length) add('Duplicate', 'duplicate');
+      if (editable.length > 1) add('Group', 'group');
+      if (editable.some((o) => o.group)) add('Ungroup', 'ungroup');
+      if (chosen.some((o) => o.locked)) add('Unlock', 'unlock');
+      if (editable.length) add('Delete', 'delete');
+      add('Fit selection', 'fit-selection');
+    } else {
+      add('Shapes…', 'shapes');
+      add('Insert existing figure…', 'insert-figure');
+    }
+  } else if (visualSession?.instance?.contextActions) {
+    entries.push(...(visualSession.instance.contextActions(keyboard ? null : event) || []));
+    if (entries.length) add('Fit selection', 'fit-selection');
+  } else if (board === compiledFigure) {
+    const edit = boardControls.querySelector('button');
+    if (edit) entries.push([edit.textContent, () => edit.click()]);
+  }
+  add('Fit figure', 'fit');
+  add('Zoom in', 'zoom-in');
+  add('Zoom out', 'zoom-out');
+  event.preventDefault();
+  openViewportMenu(board, point, entries);
+  return true;
+}
+document.addEventListener('contextmenu', (e) => contextMenu(e, e.button === 0 && !e.clientX && !e.clientY));
+function gestureGuide() {
+  const mac = isMacPlatform();
+  const mod = mac ? '⌘' : 'Ctrl+',
+    shiftMod = mac ? '⇧⌘' : 'Ctrl+Shift+',
+    option = mac ? 'Option' : 'Alt';
+  const rows = [
+    [
+      'Navigate',
+      'On a Mac trackpad, slide two fingers to pan and pinch to zoom at the pointer. Space-drag or middle-drag to pan with a mouse.',
+    ],
+    ['Surface', 'Drag to orbit. In Safari, twist two fingers to rotate.'],
+    ['View', 'F or Shift+1 to fit · Shift+2 to fit selection · 0 for actual size · + / − to zoom'],
+    ['Object actions', 'Secondary-click an object, or focus the canvas and press Shift+F10.'],
+    [
+      'Draw',
+      mac
+        ? '⌘-click extends selection · Option-click selects underneath · Option-drag duplicates'
+        : 'Shift-click extends selection · Ctrl+D duplicates',
+    ],
+    ['Proof', 'Page Up and Page Down turn pages in a multi-page figure.'],
+    [
+      'Precision',
+      'Arrows nudge · Shift+arrow nudges 10× · hold ' + option + ' while drawing to bypass snapping',
+    ],
+    [
+      'Selection',
+      mod + 'A select all · ' + mod + 'D duplicate · ' + mod + 'G group · ' + shiftMod + 'G ungroup',
+    ],
+    ['Clipboard', mod + 'C copy · ' + mod + 'X cut · ' + mod + 'V paste'],
+    ['History', mod + 'Z undo · ' + shiftMod + 'Z redo'],
+    ['Files', mod + 'O open · ' + mod + 'S download project'],
+    [
+      'Tools',
+      'V Select · H Pan · S Shapes · P Point · L Line · A Arrow · C Circle · R Rectangle · B Curve · T Label',
+    ],
+    ['Help', '/ or ' + mod + 'K for Actions · ? for this guide'],
+  ];
+  modal(
+    'Gestures and shortcuts',
+    el(
+      'dl',
+      { class: 'shortcut-list' },
+      ...rows.flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)]),
+    ),
+  );
+}
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
+  if (
+    e.defaultPrevented ||
+    e.isComposing ||
+    document.querySelector('dialog[open]') ||
+    e.target.closest?.('[role=menu]')
+  )
+    return;
   const key = e.key.toLowerCase(),
     mod = e.ctrlKey || e.metaKey;
-  if (mod && key === 's') {
-    e.preventDefault();
-    action('save-project');
-    return;
+  const input = isInput(e.target);
+  if (!input && (key === 'contextmenu' || (e.shiftKey && key === 'f10')) && contextMenu(e, true)) return;
+  let command;
+  if (mod && !e.altKey && !e.shiftKey && key === 's') command = 'save-project';
+  else if (e.target === sourceField && mod && !e.altKey && key === 'z')
+    command = e.shiftKey ? 'redo' : 'undo';
+  else if (input) return;
+  else if (e.altKey) {
+    if (mod && !e.shiftKey && !visualSession && !specialView && selection.length) {
+      if (e.code === 'BracketRight') command = 'bring-front';
+      if (e.code === 'BracketLeft') command = 'send-back';
+    }
+  } else if ((!mod && key === '?') || (mod && !e.shiftKey && key === '/')) command = 'keys';
+  else if (!mod && key === '/') command = 'actions';
+  else if (mod && key === 'z') command = e.shiftKey ? 'redo' : 'undo';
+  else if (mod && !e.metaKey && !e.shiftKey && key === 'y') command = 'redo';
+  else if (mod && !e.shiftKey && key === 'k') command = 'actions';
+  else if (mod && !e.shiftKey && key === 'o') command = 'open';
+  else if (!mod && e.shiftKey && (key === '!' || e.code === 'Digit1')) command = 'fit';
+  else if (!mod && e.shiftKey && (key === '@' || e.code === 'Digit2')) command = 'fit-selection';
+  else if (!mod || e.target.closest?.(boardSelector)) {
+    if (key === '+' || key === '=') command = 'zoom-in';
+    if (key === '-' || key === '−') command = 'zoom-out';
+    if (key === '0' && !e.shiftKey) command = 'actual-size';
+    if (!mod && key === 'f') command = e.shiftKey ? 'fit-selection' : 'fit';
   }
-  if (e.target === sourceField && mod && key === 'z') {
-    e.preventDefault();
-    history(!e.shiftKey);
-    return;
+  if (!command && !visualSession && !specialView && !e.altKey) {
+    if (mod && key === 'g' && selection.length) {
+      const unlocked = selectedObjects().filter((o) => !o.locked);
+      if (e.shiftKey ? unlocked.some((o) => o.group) : unlocked.length > 1)
+        command = e.shiftKey ? 'ungroup' : 'group';
+    } else if (mod && !e.shiftKey) command = { a: 'select-all', d: 'duplicate' }[key];
+    else if (!mod && (key === 'delete' || key === 'backspace')) command = 'delete';
   }
-  if (visualSession && !isInput(e.target) && mod && (key === 'z' || key === 'y')) {
-    e.preventDefault();
-    history(key === 'z' && !e.shiftKey);
-    return;
-  }
-  if (visualSession && !isInput(e.target) && ((mod && key === 'k') || key === '/')) {
-    e.preventDefault();
-    action('actions');
-    return;
-  }
-  if (visualSession && !isInput(e.target) && mod && key === 'o') {
-    e.preventDefault();
-    action('open');
-    return;
-  }
-  if (isInput(e.target) || e.defaultPrevented || visualSession) return;
-  let cmd;
-  if (mod)
-    cmd = {
-      z: e.shiftKey ? 'redo' : 'undo',
-      y: 'redo',
-      a: 'select-all',
-      d: 'duplicate',
-      k: 'actions',
-      o: 'open',
-    }[key];
-  else if (key === '/') cmd = 'actions';
-  else if (key === 'delete' || key === 'backspace') cmd = 'delete';
-  else if (!e.altKey && !e.shiftKey)
-    cmd = {
+  if (!command && !visualSession && !mod && !e.altKey && !e.shiftKey)
+    command = {
       v: 'tool-select',
       s: 'shapes',
       h: 'tool-pan',
@@ -2250,11 +2333,10 @@ document.addEventListener('keydown', (e) => {
       r: 'tool-rect',
       b: 'tool-curve',
       t: 'tool-label',
-      f: 'fit',
     }[key];
-  if (cmd && commandAvailable(cmd)) {
+  if (command && commandAvailable(command)) {
     e.preventDefault();
-    action(cmd);
+    action(command);
   }
 });
 window.addEventListener('pagehide', flushSave);
@@ -2300,6 +2382,7 @@ async function openToolRoute() {
   const command = {
     '#insert-figure': 'insert-figure',
     '#shapes': 'shapes',
+    '#gestures': 'keys',
     '#surfaces': 'insert-surface',
     '#examples': 'examples',
     '#advanced-examples': 'advanced-examples',

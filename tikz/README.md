@@ -16,6 +16,14 @@ To construct common tangents, draw two circles and Shift-click to select both. C
 
 The editor uses IndexedDB for local drafts. Browser storage is specific to a browser and site. Use project ZIPs to move between devices and for independent backups. A second tab writing a stale draft creates a recovered copy.
 
+## Mac gestures and shortcuts
+
+Slide two fingers on the canvas to pan in both directions. Pinch to zoom around the pointer, or use Command-scroll. Space-drag and middle-drag also pan. The drawing, plot, diagram, surface and compiled figure each keep their own view. Press **F** to fit, **Shift+2** to fit the selection, or **0** for actual size. In a surface preview, actual size restores its centered 1× view. Drag the surface to orbit, or twist two fingers in Safari to change its orientation.
+
+Secondary-click the canvas with a trackpad, mouse or Control-click. The menu acts on the object under the pointer and keeps an existing multi-selection when you click one of its members. **Shift+F10** opens the menu from the keyboard. Command-click to extend a drawing or diagram selection. In a drawing, Option-click cycles through overlapping objects and Option-drag duplicates the selection. Press Option after starting a regular move to temporarily disable snapping. **⌘G** groups, **⇧⌘G** ungroups, and **⌥⌘]** or **⌥⌘[** brings the selection to the front or sends it to the back.
+
+Use **Page Up / Page Down** (Fn+↑ / Fn+↓ on compact Mac keyboards) to turn pages in a focused multi-page proof. Press **?** or choose **File → Gestures and shortcuts** for the in-app reference. [Open the gesture guide](https://zengrf.github.io/tikz/#gestures).
+
 ## Mathematical presets and surface plots
 
 The **Shapes** gallery includes subject-specific schematics and wireframe stamps. Search for a mathematical name such as *Dynkin*, *Newton polygon*, or *hyperboloid*. These shapes work with the drawing’s sizing, styling and snapping tools.

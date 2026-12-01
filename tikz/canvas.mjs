@@ -1,3 +1,4 @@
+import { attachViewportGestures, isMacPlatform } from './viewport-gestures.mjs';
 import { presetById } from './shape-presets.mjs';
 import { resizeImage } from './picture-image.mjs';
 import {
@@ -50,7 +51,7 @@ const coords = (p) => ({ x: p.x, y: p.y });
 const distinct = (a) => [...new Set(a)];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-export function copyObjects(input, existing, reservedNames = []) {
+export function copyObjects(input, existing, reservedNames = [], offset = null) {
   if (!Array.isArray(input) || !input.length) return [];
   const validPoint = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
   const remap = new Map();
@@ -72,7 +73,7 @@ export function copyObjects(input, existing, reservedNames = []) {
   const first = input[0];
   // Repeat pastes form a diagonal stack so each new copy can be picked immediately.
   const occupied = new Set();
-  for (const o of existing) {
+  for (const o of offset ? [] : existing) {
     if (o.type !== first.type) continue;
     const step = Math.round((o.x - first.x) / 0.3);
     if (
@@ -116,7 +117,7 @@ export function copyObjects(input, existing, reservedNames = []) {
         if (c.b) c.b = remap.get(c.b);
       } else delete o.constraint;
     }
-    return translate(o, { x: step * 0.3, y: -step * 0.3 });
+    return translate(o, offset || { x: step * 0.3, y: -step * 0.3 });
   });
 }
 
@@ -259,6 +260,7 @@ export function createCanvas(svg, callbacks = {}) {
     editing = false;
   let layoutPreview = null,
     markKey = false;
+  const mac = isMacPlatform();
   const coarsePointer = matchMedia('(pointer: coarse)');
   const snapOptions = { geometry: true, guides: true, grid: true };
   const labelMetrics = new Map();
@@ -270,6 +272,8 @@ export function createCanvas(svg, callbacks = {}) {
     stable = null,
     path = null,
     pinch = null,
+    pendingTap = null,
+    touchSelection = null,
     queuedFit = false;
   const pointers = new Map(),
     paint = createRenderer(svg, {
@@ -372,8 +376,13 @@ export function createCanvas(svg, callbacks = {}) {
     if (ids) setSelection(desiredIds, true);
     redraw();
   }
-  function cancel(announce = true) {
+  function rollbackDrag() {
     if (interaction?.base) objects = interaction.base;
+    if (interaction?.copies) setSelection(interaction.originalSelection, true);
+  }
+  function cancel(announce = true) {
+    rollbackDrag();
+    pendingTap = null;
     if (pinch) {
       pinch = null;
       pointers.clear();
@@ -425,6 +434,24 @@ export function createCanvas(svg, callbacks = {}) {
   }
   function hitList(p, tol = 7 / view.scale) {
     return [...objects].reverse().filter((o) => touches(o, p, tol));
+  }
+  function nextStackTarget(hits) {
+    const seen = new Set();
+    const layers = hits.filter((o) => {
+      const key = o.group && o.group !== editGroup ? 'group:' + o.group : 'object:' + o.id;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const current = layers.findIndex((o) => selected.has(o.id));
+    if (!layers.length || (layers.length === 1 && current !== -1)) return null;
+    return layers[(current + 1) % layers.length];
+  }
+  function contextSelection(e) {
+    const hit = hitList(world(screen(e)))[0];
+    if (!hit) setSelection([], true);
+    else if (!selected.has(hit.id)) setSelection(groupIds(hit), true);
+    return [...selected];
   }
   function match(p, from, exclude = [], allow = true) {
     if (!snapEnabled || !allow) {
@@ -585,7 +612,17 @@ export function createCanvas(svg, callbacks = {}) {
     resolveRelations(objects);
   }
   function moveSelection(g, p, e) {
-    objects = clone(g.base);
+    if (g.duplicate && !g.copies) {
+      const originals = editableObjects();
+      const copies = copyObjects(originals, g.base, callbacks.reservedNodeNames?.() || [], { x: 0, y: 0 });
+      if (!copies.length) return;
+      g.copies = copies;
+      g.target = g.copies[originals.findIndex((o) => o.id === g.target)]?.id;
+      g.originalSelection = [...selected];
+      objects = [...g.base, ...g.copies];
+      setSelection(g.copies.map((o) => o.id));
+    }
+    objects = clone(g.copies ? [...g.base, ...g.copies] : g.base);
     let delta = sub(p, g.a);
     if (e.shiftKey)
       delta = Math.abs(delta.x) >= Math.abs(delta.y) ? { x: delta.x, y: 0 } : { x: 0, y: delta.y };
@@ -642,7 +679,8 @@ export function createCanvas(svg, callbacks = {}) {
     const s = screen(e),
       p = world(s),
       g = interaction;
-    if (distance(s, g.screen || s) > (toolPreset(tool) && g.touch ? 5 : 2)) g.dragged = true;
+    const threshold = g.optionPick ? 4 : toolPreset(tool) && g.touch ? 5 : 2;
+    if (distance(s, g.screen || s) > threshold) g.dragged = true;
     if (g.mode === 'pan') {
       view.cx = g.camera.cx - (s.x - g.screen.x) / view.scale;
       view.cy = g.camera.cy + (s.y - g.screen.y) / view.scale;
@@ -662,38 +700,66 @@ export function createCanvas(svg, callbacks = {}) {
     }
   }
 
+  function measurePinch() {
+    const [a, b] = [...pointers.values()];
+    pinch.distance = distance(a, b) || 1;
+    pinch.camera = { ...view };
+    pinch.world = world(mul(add(a, b), 0.5));
+  }
   function down(e) {
     if (e.button !== 0 && e.button !== 1) return;
-    const s = screen(e),
-      p = world(s);
+    if (mac && e.pointerType !== 'touch' && e.ctrlKey && e.button === 0) return;
+    if (e.target?.closest?.('input,textarea,select,button,[contenteditable=true]')) return;
+    const s = screen(e);
+    const p = world(s);
+    const held = [...pointers.values()];
+    if (held.length && (e.pointerType !== 'touch' || held[0].type !== 'touch')) {
+      if (e.pointerType !== 'pen' || held[0].type !== 'touch') return;
+      // A pen tip takes precedence over a palm already resting on the screen.
+      cancel(false);
+      pointers.clear();
+    }
+    if (!pointers.size && e.pointerType === 'touch') touchSelection = [...selected];
     lastScreen = s;
-    pointers.set(e.pointerId, s);
+    pointers.set(e.pointerId, { ...s, type: e.pointerType });
     svg.setPointerCapture(e.pointerId);
     svg.focus({ preventScroll: true });
-    if (pointers.size === 2) {
-      if (interaction?.base) objects = interaction.base;
-      interaction = null;
-      draft = null;
-      path = null;
-      clearGuides();
-      const [a, b] = [...pointers.values()];
-      pinch = {
-        distance: distance(a, b) || 1,
-        camera: { ...view },
-        world: world(mul(add(a, b), 0.5)),
-      };
+    if (pointers.size >= 2) {
+      if (!pinch) {
+        pinch = { resume: interaction?.awaitEnd ? { interaction, draft } : null };
+        rollbackDrag();
+        interaction = null;
+        pendingTap = null;
+        marquee = null;
+        draft = path ? { ...path } : null;
+        if (touchSelection && !same([...selected], touchSelection)) setSelection(touchSelection, true);
+        clearGuides();
+      }
+      if (pointers.size === 2) measurePinch();
       redraw();
       return;
     }
     if (e.button === 1 || spaceDown || tool === 'pan') {
-      interaction = { mode: 'pan', screen: s, camera: { ...view } };
+      e.preventDefault();
+      interaction = {
+        mode: 'pan',
+        screen: s,
+        camera: { ...view },
+        resume: interaction?.awaitEnd ? interaction : null,
+      };
       svg.style.cursor = 'grabbing';
       return;
     }
     if (tool === 'select') {
+      const commandClick = mac && e.metaKey;
+      const extendSelection = e.shiftKey || commandClick;
+      const optionPick = mac && e.altKey && !commandClick && e.pointerType !== 'touch';
+      const hits = hitList(p, (e.pointerType === 'touch' ? 13 : 7) / view.scale);
+      const cycleTarget = optionPick ? nextStackTarget(hits) : null;
       const one = selected.size === 1 ? selectedObjects()[0] : null;
       const h =
         one &&
+        !commandClick &&
         !one.locked &&
         !one.unresolved &&
         handles(one).find(
@@ -702,6 +768,8 @@ export function createCanvas(svg, callbacks = {}) {
       if (h) {
         interaction = {
           mode: 'handle',
+          optionPick,
+          cycleTarget,
           handle: h.kind,
           base: clone(objects),
           target: one.id,
@@ -711,11 +779,12 @@ export function createCanvas(svg, callbacks = {}) {
         };
         return;
       }
-      const hits = hitList(p, (e.pointerType === 'touch' ? 13 : 7) / view.scale);
       if (hits.length) {
-        const o = hits[0],
-          ids = groupIds(o);
-        if (e.shiftKey) {
+        // A drag duplicates the currently selected layer under the cursor.
+        // A click determines its next layer from the selection before this press.
+        const o = (optionPick && hits.find((hit) => selected.has(hit.id))) || hits[0];
+        const ids = groupIds(o);
+        if (extendSelection && !optionPick) {
           setSelection(
             selected.has(o.id)
               ? [...selected].filter((id) => !ids.includes(id))
@@ -723,9 +792,12 @@ export function createCanvas(svg, callbacks = {}) {
             true,
           );
         } else if (!selected.has(o.id)) setSelection(ids, true);
-        if (selected.has(o.id) && !o.locked)
+        if (selected.has(o.id) && (!o.locked || optionPick))
           interaction = {
-            mode: 'move',
+            mode: o.locked ? 'pick' : 'move',
+            optionPick,
+            cycleTarget,
+            duplicate: optionPick,
             base: clone(objects),
             target: o.id,
             screen: s,
@@ -733,11 +805,19 @@ export function createCanvas(svg, callbacks = {}) {
             touch: e.pointerType === 'touch',
           };
       } else {
-        if (!e.shiftKey) setSelection([], true);
+        if (!extendSelection) setSelection([], true);
         interaction = { mode: 'marquee', a: p, screen: s, original: [...selected] };
       }
       return;
     }
+    if (e.pointerType === 'touch' && (interaction?.awaitEnd || ['path', 'point', 'label'].includes(tool))) {
+      // A second fingertip can turn this press into a pinch before it becomes a tap.
+      pendingTap = s;
+      return;
+    }
+    beginDrawing(e, s, p);
+  }
+  function beginDrawing(e, s, p) {
     if (interaction?.awaitEnd) {
       drawTo(p, e);
       finishDrawing();
@@ -775,9 +855,12 @@ export function createCanvas(svg, callbacks = {}) {
   }
   function move(e) {
     const s = screen(e);
+    if (pointers.size && !pointers.has(e.pointerId)) return;
     lastScreen = s;
-    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, s);
-    if (pinch && pointers.size >= 2) {
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { ...s, type: e.pointerType });
+    if (pendingTap) return;
+    if (pinch) {
+      if (pointers.size < 2) return;
       const [a, b] = [...pointers.values()],
         middle = mul(add(a, b), 0.5);
       view.scale = clamp((pinch.camera.scale * distance(a, b)) / pinch.distance, 3, 900);
@@ -803,9 +886,19 @@ export function createCanvas(svg, callbacks = {}) {
     }
   }
   function up(e) {
-    pointers.delete(e.pointerId);
+    if (!pointers.delete(e.pointerId)) return;
     if (pinch) {
-      if (pointers.size < 2) pinch = null;
+      if (!pointers.size) {
+        if (pinch.resume) ({ interaction, draft } = pinch.resume);
+        pinch = null;
+        redraw();
+      } else if (pointers.size >= 2) measurePinch();
+      return;
+    }
+    if (pendingTap) {
+      const tap = pendingTap;
+      pendingTap = null;
+      if (distance(tap, screen(e)) <= 12) beginDrawing(e, tap, world(tap));
       return;
     }
     if (!interaction) return;
@@ -825,9 +918,15 @@ export function createCanvas(svg, callbacks = {}) {
       } else g.awaitEnd = true;
       return;
     }
-    if (g.mode === 'move' || g.mode === 'handle') {
-      if (g.dragged && !same(objects, g.base))
-        publish(objects, g.mode === 'move' ? 'Move selection' : 'Edit shape');
+    if (g.optionPick && !g.dragged && distance(screen(e), g.screen) > 4) updateInteraction(e);
+    if (g.optionPick && !g.dragged && g.cycleTarget) {
+      const ids = groupIds(g.cycleTarget);
+      if (!same(ids, [...selected])) setSelection(ids, true);
+    } else if (g.mode === 'move' || g.mode === 'handle') {
+      if (g.dragged && !same(objects, g.base)) {
+        if (g.copies) publish(objects, 'Duplicate and move', [...selected]);
+        else publish(objects, g.mode === 'move' ? 'Move selection' : 'Edit shape');
+      }
     } else if (g.mode === 'marquee' && marquee) {
       const a = marquee.a,
         b = marquee.b,
@@ -846,7 +945,7 @@ export function createCanvas(svg, callbacks = {}) {
       });
       setSelection(distinct([...g.original, ...hits.flatMap(groupIds)]), true);
     }
-    interaction = null;
+    interaction = g.mode === 'pan' ? g.resume : null;
     snap = null;
     guides = [];
     marquee = null;
@@ -855,6 +954,7 @@ export function createCanvas(svg, callbacks = {}) {
     redraw();
   }
   function dblclick(e) {
+    if (mac && e.altKey && tool === 'select') return;
     if (tool === 'path' && path) {
       finishDrawing();
       return;
@@ -950,8 +1050,8 @@ export function createCanvas(svg, callbacks = {}) {
       if (!lastScreen) return false;
       const hit = hitList(world(lastScreen));
       if (!hit.length) return false;
-      const index = hit.findIndex((o) => selected.has(o.id));
-      setSelection([hit[(index + 1) % hit.length].id], true);
+      const next = nextStackTarget(hit);
+      if (next) setSelection(groupIds(next), true);
       return true;
     }
     if (name === 'zoom-in' || name === 'zoom-out') {
@@ -1294,11 +1394,13 @@ export function createCanvas(svg, callbacks = {}) {
   svg.addEventListener('pointerdown', down);
   svg.addEventListener('pointermove', move);
   svg.addEventListener('pointerup', up);
-  svg.addEventListener('pointercancel', (e) => {
-    pointers.delete(e.pointerId);
+  function abortPointer(e) {
+    if (!pointers.delete(e.pointerId)) return;
     cancel(false);
     resetSpace();
-  });
+  }
+  svg.addEventListener('pointercancel', abortPointer);
+  svg.addEventListener('lostpointercapture', abortPointer);
   svg.addEventListener('pointerleave', () => {
     if (!interaction && !path) {
       if (toolPreset(tool)) draft = null;
@@ -1312,18 +1414,17 @@ export function createCanvas(svg, callbacks = {}) {
     if (e.key === ' ') resetSpace();
   });
   svg.addEventListener('blur', resetSpace);
-  svg.addEventListener(
-    'wheel',
-    (e) => {
-      e.preventDefault();
-      const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? svg.clientHeight : 1);
-      if (e.shiftKey && !e.ctrlKey) {
-        view.cx += delta / view.scale;
-        viewChanged();
-      } else zoom(Math.exp(-clamp(delta, -400, 400) * 0.0025), screen(e));
+  attachViewportGestures(svg, {
+    pan(dx, dy) {
+      view.cx -= dx / view.scale;
+      view.cy += dy / view.scale;
+      viewChanged();
     },
-    { passive: false },
-  );
+    zoom(factor, at) {
+      const rect = box();
+      zoom(factor, { x: at.x - rect.left, y: at.y - rect.top });
+    },
+  });
   new ResizeObserver(() => {
     if (queuedFit) {
       queuedFit = false;
@@ -1371,6 +1472,7 @@ export function createCanvas(svg, callbacks = {}) {
       redraw();
     },
     setSelection,
+    contextSelection,
     setTool,
     setSnap(value) {
       snapEnabled = Boolean(value);

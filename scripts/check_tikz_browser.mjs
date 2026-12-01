@@ -374,6 +374,20 @@ try {
     'second rendered page',
     "document.querySelector('.compiled-figure img')?.alt.includes('page 2')",
   );
+  for (const [key, number] of [
+    ['PageUp', 1],
+    ['PageDown', 2],
+  ]) {
+    await evaluate(
+      "document.querySelector('.compiled-figure').dispatchEvent(new KeyboardEvent('keydown',{key:" +
+        JSON.stringify(key) +
+        ',bubbles:true,cancelable:true}))',
+    );
+    await checkPage(
+      'turn proof page',
+      "document.querySelector('.compiled-figure img')?.alt.includes('page " + number + "')",
+    );
+  }
   await buttonByText('.compiled-tools button', 'Edit shapes');
   await evaluate(
     "const pick=document.querySelector('.canvas-controls select');pick.value='1:-1';pick.dispatchEvent(new Event('change'))",
@@ -875,9 +889,12 @@ try {
       control.dispatchEvent(new Event(${JSON.stringify(event)}, {bubbles:true}));
     })()`);
   const visibleExamples = () =>
-    evaluate("Array.from(document.querySelectorAll('.example-grid button:not([hidden])'), b => b.textContent)");
+    evaluate(
+      "Array.from(document.querySelectorAll('.example-grid button:not([hidden])'), b => b.textContent)",
+    );
   await click('file');
   await buttonByText('#file-dialog button', 'Examples');
+  await checkPage('example collection controls', "!!document.querySelector('dialog.examples-gallery[open] [aria-label=\"Search examples\"]')");
   await setControl('Search examples', 'exact rows', 'input');
   await setControl('Example collection', 'Starter', 'change');
   assert.deepEqual(await visibleExamples(), []);
@@ -940,7 +957,72 @@ try {
     "!document.querySelector('.surface-workspace') && document.querySelector('.compiled-board').dataset.stale==='false' && !!document.querySelector('.compiled-figure img')",
   );
   assert.deepEqual(await evaluate('pageErrors'), []);
-  console.log('PASS example search and collections, advanced diagram, surface draft, native placement and editing, undo/redo and local proof');
+  console.log(
+    'PASS example search and collections, advanced diagram, surface draft, native placement and editing, undo/redo and local proof',
+  );
+
+  await checkPage('sized proof', "parseFloat(document.querySelector('.compiled-figure img')?.style.width)>0");
+  function inspectProofNavigation() {
+    const board = document.querySelector('.compiled-figure'),
+      image = board.querySelector('img');
+    function rect() {
+      const r = image.getBoundingClientRect(),
+        inset = parseFloat(getComputedStyle(image).paddingLeft) + 1;
+      return { x: r.x + inset, y: r.y + inset, w: r.width - 2 * inset, h: r.height - 2 * inset };
+    }
+    const start = rect(),
+      cx = Math.round(start.x + start.w * 0.6),
+      cy = Math.round(start.y + start.h * 0.4);
+    const wheel = (dx, dy, ctrlKey) =>
+      board.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaX: dx,
+          deltaY: dy,
+          ctrlKey,
+          clientX: cx,
+          clientY: cy,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    board.focus();
+    wheel(12, 17, false);
+    const moved = rect();
+    wheel(0, -14, true);
+    const bigger = rect();
+    const px = (cx - moved.x) / moved.w,
+      py = (cy - moved.y) / moved.h;
+    board.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }));
+    return {
+      dx: moved.x - start.x,
+      dy: moved.y - start.y,
+      ratio: bigger.w / moved.w,
+      error: Math.hypot(bigger.x + px * bigger.w - cx, bigger.y + py * bigger.h - cy),
+      fitError: Math.abs(rect().w - start.w) + Math.abs(rect().x - start.x),
+    };
+  }
+  const proofNavigation = await evaluate('(' + inspectProofNavigation.toString() + ')()');
+  assert.ok(Math.abs(proofNavigation.dx + 12) < 1 && Math.abs(proofNavigation.dy + 17) < 1);
+  assert.ok(proofNavigation.ratio > 1.05 && proofNavigation.error < 1 && proofNavigation.fitError < 1);
+  assert.equal(await currentSource(), afterSurfaceEdit);
+  await evaluate(
+    "document.querySelector('.compiled-figure').dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}))",
+  );
+  await checkPage('keyboard canvas menu', "document.activeElement?.getAttribute('role') === 'menuitem'");
+  await keyPress('End', 'End', 35);
+  assert.equal(await evaluate('document.activeElement.textContent'), 'Zoom out');
+  await keyPress('Escape', 'Escape', 27);
+  assert.ok(await evaluate("document.activeElement.matches('.compiled-figure')"));
+  await evaluate("location.hash='gestures'");
+  await checkPage(
+    'Mac gesture guide',
+    "document.querySelector('dialog[open]')?.getAttribute('aria-label')==='Gestures and shortcuts'",
+  );
+  await evaluate("document.querySelector('dialog[open]').close()");
+  assert.deepEqual(await evaluate('pageErrors'), []);
+  console.log(
+    'PASS two-axis proof navigation, centroid-anchored pinch, fit, source preservation and keyboard-accessible secondary menu',
+  );
 } catch (error) {
   if (evaluate) {
     const state = await evaluate(
