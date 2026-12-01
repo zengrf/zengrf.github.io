@@ -7,11 +7,16 @@ import { fileURLToPath } from 'node:url';
 import { studioExamples, examplePreviewName } from '../tikz/examples-gallery.mjs';
 import { prepareTeX } from '../tikz/tex-import.mjs';
 
+const wanted = new Set(process.argv.slice(2));
+const examples = wanted.size
+  ? studioExamples.filter(([title]) => wanted.has(examplePreviewName(title).slice(0, -4)))
+  : studioExamples;
+if (wanted.size && examples.length !== wanted.size) throw new Error('Use the example filename without .svg.');
 const output = fileURLToPath(new URL('../tikz/example-previews/', import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), 'tikz-examples-'));
 mkdirSync(output, { recursive: true });
 try {
-  for (const [title, loader] of studioExamples) {
+  for (const [title, loader] of examples) {
     const source = typeof loader === 'function' ? await loader() : loader;
     // The system latex defaults to a PostScript driver. Emit SVG drawing
     // specials directly so curves, transformations and arrowheads survive.

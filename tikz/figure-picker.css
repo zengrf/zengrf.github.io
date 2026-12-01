@@ -249,3 +249,31 @@ dialog.examples-gallery[open] {
   margin: 0;
   accent-color: var(--accent);
 }
+.example-filters {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  padding: 2px 0 8px;
+  background: var(--paper);
+}
+.example-filters input,
+.example-filters select {
+  min-width: 0;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--field);
+  color: var(--ink);
+  padding: 6px 8px;
+  font: inherit;
+}
+.example-filters input {
+  flex: 1;
+}
+.example-filters select {
+  max-width: 45%;
+}
+.example-grid button[hidden] {
+  display: none;
+}

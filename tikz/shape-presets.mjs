@@ -1,3 +1,6 @@
+import { subjectShapePresets } from './subject-shapes.mjs';
+import { surfaceShapePresets } from './surface-model.mjs';
+
 // Geometry is shared by the gallery, drawing canvas and TikZ serialization.
 // Coordinates are y-up in a [-1,1] square; the natural aspect fits that
 // square to the intended proportions. Each outline is a standard SVG path.
@@ -403,6 +406,15 @@ define(
 define('left-bracket', 'Left bracket', 0.22, 'M 1 1 -1 1 -1 -1 1 -1', 'square delimiter');
 define('right-bracket', 'Right bracket', 0.22, 'M -1 1 1 1 1 -1 -1 -1', 'square delimiter');
 
+for (const item of subjectShapePresets()) {
+  group = item.group;
+  define(item.id, item.label, item.aspect, item.outline, item.keywords);
+}
+group = 'Surface wireframes';
+for (const item of surfaceShapePresets())
+  define(item.id, item.label, item.aspect, item.outline, item.keywords);
+export const surfaceIdForShape = (id) =>
+  byId.get(id)?.preset.group === 'Surface wireframes' ? id.slice(5) : undefined;
 export const shapePresets = Object.freeze(records);
 export const presetById = (id) => byId.get(id)?.preset;
 export const presetTeXBody = (id) => byId.get(id)?.tex;

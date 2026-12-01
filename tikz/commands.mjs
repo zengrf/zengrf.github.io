@@ -4,6 +4,13 @@ export const commands = [
   ['paste-tex', 'Paste TeX', 'import latex math figure diagram clipboard'],
   ['shorthands', 'Math shorthands', 'notation reference slash shortcut alphabets operators symbols'],
   ['examples', 'Open examples'],
+  ['insert-example', 'Insert an example', 'template gallery preset figure'],
+  ['advanced-examples', 'Advanced examples', 'mathematics gallery subject diagram templates'],
+  [
+    'insert-surface',
+    'Insert surface plot',
+    '3D quadric grid parametric wireframe z=f(x,y) torus hyperboloid paraboloid sphere',
+  ],
   ['file', 'Files and local drafts'],
   ['save-project', 'Download project ZIP'],
   ['assets', 'Project assets', 'images csv tables attach files'],

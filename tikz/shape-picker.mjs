@@ -31,6 +31,7 @@ export function openShapePicker({
   trigger,
   active,
   onChoose,
+  onSurfacePlot,
   hint = 'Choose a shape, then click or drag on the canvas.',
 }) {
   const existing = document.querySelector('#shape-picker[open]');
@@ -88,7 +89,8 @@ export function openShapePicker({
     dialog.remove();
     trigger?.setAttribute('aria-expanded', 'false');
     const id = dialog.returnValue;
-    if (presetById(id)) onChoose(id);
+    if (id === 'plot-surface' && onSurfacePlot) onSurfacePlot();
+    else if (presetById(id)) onChoose(id);
     else {
       const restore = [
         previousFocus,
@@ -309,7 +311,14 @@ export function openShapePicker({
     heading,
     el('div', { class: 'shape-filters' }, search, categorySelect),
     el('div', { class: 'shape-browser' }, sidebar, results),
-    el('p', { class: 'shape-hint' }, hint),
+    el(
+      'div',
+      { class: 'shape-footer' },
+      el('p', { class: 'shape-hint' }, hint),
+      onSurfacePlot
+        ? button('Plot a surface…', () => finish('plot-surface'), { class: 'shape-surface-action' })
+        : null,
+    ),
     status,
   );
   setCategory('');

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   shapePresets,
   presetById,
+  surfaceIdForShape,
   presetPath,
   presetCommands,
   presetContours,
@@ -120,6 +121,87 @@ for (const id of ['ring', 'gear']) {
   const area = (loop) => loop.slice(1).reduce((sum, p, i) => sum + loop[i].x * p.y - loop[i].y * p.x, 0);
   assert.ok(area(exterior) * area(hole) < 0, 'Visible cutout in ' + id);
 }
+
+// Incidence matters at apparent crossings. Recover the true vertices from
+// their circular markers and assign each shortened edge to the nearest marker.
+function degrees(id) {
+  const contours = presetContours(id);
+  const markers = contours
+    .filter((c) => c.length > 2)
+    .map((c) => {
+      const xs = c.map((p) => p.x),
+        ys = c.map((p) => p.y);
+      return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+    });
+  const valencies = markers.map(() => 0);
+  for (const edge of contours.filter((c) => c.length === 2))
+    for (const endpoint of edge) {
+      const d = markers.map((p) => Math.hypot(p.x - endpoint.x, p.y - endpoint.y));
+      valencies[d.indexOf(Math.min(...d))]++;
+    }
+  return valencies.sort((a, b) => a - b);
+}
+assert.deepEqual(degrees('petersen-graph'), Array(10).fill(3));
+assert.deepEqual(degrees('complete-k5'), Array(5).fill(4));
+assert.deepEqual(degrees('bipartite-k33'), Array(6).fill(3));
+assert.deepEqual(degrees('boolean-lattice'), Array(8).fill(3));
+assert.deepEqual(degrees('dynkin-e6'), [1, 1, 1, 2, 2, 3]);
+assert.equal(presetContours('trefoil-diagram').length, 3);
+assert.equal(presetContours('hopf-diagram').length, 2);
+
+// The elliptic curve must not join the oval [-1,0] to the unbounded
+// branch [1,infinity). Test every sampled point against its implicit equation.
+const elliptic = presetContours('real-elliptic-curve', -1, -1, 1, 1, 29);
+assert.equal(elliptic.length, 2);
+const xmax = 1 + 0.67 ** 2,
+  ymax = 0.67 * Math.sqrt(xmax * (xmax + 1));
+for (const [i, curve] of elliptic.entries())
+  for (const point of curve) {
+    const x = -1 + ((1 + point.x) * (1 + xmax)) / 2,
+      y = point.y * ymax;
+    assert.ok(i === 0 ? x <= 0.0001 : x >= 0.9999);
+    nearly(y * y, x * x * x - x, 0.0005);
+  }
+const ford = presetContours('ford-circles')
+  .slice(1)
+  .map((c) => {
+    const xs = c.map((p) => p.x + 0.5),
+      ys = c.map((p) => (p.y + 1) / 2);
+    return { x: (Math.max(...xs) + Math.min(...xs)) / 2, r: Math.max(...ys) / 2 };
+  });
+const fractions = [
+  [0, 1],
+  [1, 4],
+  [1, 3],
+  [1, 2],
+  [2, 3],
+  [3, 4],
+  [1, 1],
+];
+for (const [i, [p, q]] of fractions.entries()) {
+  nearly(ford[i].x, p / q);
+  nearly(ford[i].r, 1 / (2 * q * q));
+  for (const [j, [r, s]] of fractions.slice(0, i).entries()) {
+    const d = Math.hypot(ford[i].x - ford[j].x, ford[i].r - ford[j].r) - ford[i].r - ford[j].r;
+    if (Math.abs(p * s - r * q) === 1) nearly(d, 0);
+    else assert.ok(d > 0.001);
+  }
+}
+const tropicalVertices = new Map();
+for (const edge of presetContours('tropical-conic')) {
+  assert.equal(edge.length, 2);
+  for (const p of edge) {
+    const k = p.x + ',' + p.y;
+    tropicalVertices.set(k, (tropicalVertices.get(k) || 0) + 1);
+  }
+}
+assert.deepEqual(
+  [...tropicalVertices.values()].sort((a, b) => a - b),
+  [1, 1, 1, 1, 1, 1, 3, 3, 3, 3],
+);
+assert.equal(surfaceIdForShape('wire-ellipsoid'), 'ellipsoid');
+assert.equal(surfaceIdForShape('wire-unknown'), undefined);
+assert.equal(surfaceIdForShape('cube'), undefined);
 
 console.log(
   'PASS ' +

@@ -1,5 +1,5 @@
 import { el, button, field, numberField, choice } from './dom.mjs';
-import { presetById } from './shape-presets.mjs';
+import { presetById, surfaceIdForShape } from './shape-presets.mjs';
 import { bounds, translate } from './geometry.mjs';
 import { resizeImage } from './picture-image.mjs';
 
@@ -77,6 +77,9 @@ export function drawInspector(root, doc, ids, api) {
         position,
       ),
     );
+    const surfaceId = preset && surfaceIdForShape(preset.id);
+    if (surfaceId)
+      parts.push(button('Insert a plot of this surface…', () => api.act('insert-surface', { surfaceId })));
     const sizes = el('div', { class: 'fields' });
     if (preset) {
       for (const [label, axis, size] of [
@@ -260,7 +263,9 @@ export function drawInspector(root, doc, ids, api) {
           ['Commutative diagram', 'insert-diagram'],
           ['Shape…', 'shapes'],
           ['Existing figure…', 'insert-figure'],
+          ['Example…', 'insert-example'],
           ['Plot', 'insert-plot'],
+          ['Surface plot…', 'insert-surface'],
         ]),
       ),
     );

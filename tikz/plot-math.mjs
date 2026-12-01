@@ -182,6 +182,10 @@ function evaluate(a, vars, angleUnit) {
   const result = functions[a.v][1](...args);
   return angleUnit === 'deg' && inverseTrig.has(a.v) ? (result * 180) / Math.PI : result;
 }
+// Surface meshes also evaluate denominator subtrees to separate analytic branches.
+export function expressionParts(text) {
+  return { ast: parse(normalizeText(text)), evaluate };
+}
 function emit(a, angle, vars) {
   if (a.type === 'number') return a.v;
   if (a.type === 'variable') return Object.hasOwn(vars, a.v) ? String(vars[a.v]) : a.v;

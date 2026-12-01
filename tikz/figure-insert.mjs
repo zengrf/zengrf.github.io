@@ -1,3 +1,4 @@
+import { readSurface, surfaceMarker } from './surface-model.mjs';
 import { editablePictures, parseTikz } from './source.mjs';
 import { listDiagrams } from './diagram-model.mjs';
 import { axesIn, group, maskTex, patch, skip } from './plot-tex.mjs';
@@ -10,7 +11,13 @@ import { rasterInfo } from './raster-info.mjs';
 const utf8 = new TextDecoder(),
   encode = new TextEncoder();
 const picture = (body) => '\\begin{tikzpicture}\n' + body + '\n\\end{tikzpicture}';
-const kinds = { geometry: 'Drawing', plot: 'Plot', diagram: 'Diagram', compiled: 'Figure' };
+const kinds = {
+  surface: 'Surface plot',
+  geometry: 'Drawing',
+  plot: 'Plot',
+  diagram: 'Diagram',
+  compiled: 'Figure',
+};
 const isSource = (name) => /\.(?:tex|tikz|pgf|ltx|latex|sty|cls|def)$/i.test(name);
 
 function parts(source) {
@@ -313,6 +320,10 @@ function ranges(body) {
       ? p.end + (p.inline === 'braced' ? 1 : 0)
       : p.end + (/^\\end\s*\{tikzpicture\}/.exec(mask.slice(p.end))?.[0].length || 0);
     const code = body.slice(p.start, end);
+    if (code.includes(surfaceMarker) && readSurface(code)) {
+      ranges.push({ start: p.start, end, pictureIndex: index, source: code, kind: 'surface' });
+      continue;
+    }
     const plots = axesIn(code);
     const scope = plots.length
       ? undefined

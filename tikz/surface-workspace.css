@@ -1,0 +1,187 @@
+.surface-workspace {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  overflow: hidden;
+}
+.surface-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--rule);
+}
+.surface-bar select {
+  min-width: 0;
+  max-width: 100%;
+  margin-right: auto;
+}
+.surface-bar :is(button, select),
+.surface-settings button,
+.surface-parameters input {
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 5px 7px;
+  background: var(--field);
+  font: inherit;
+  color: inherit;
+}
+.surface-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(170px, 220px);
+}
+.surface-view {
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  background: #fffdf8;
+  border-right: 1px solid var(--rule);
+  overflow: hidden;
+}
+.surface-board {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 9px 5px 36px;
+  box-sizing: border-box;
+  touch-action: none;
+  cursor: grab;
+}
+.surface-board:focus {
+  outline: none;
+}
+.surface-board:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.surface-board:active {
+  cursor: grabbing;
+}
+.surface-equation {
+  position: absolute;
+  bottom: 8px;
+  left: 5px;
+  right: 5px;
+  text-align: center;
+  pointer-events: none;
+  font:
+    italic 1.1rem Georgia,
+    serif;
+}
+.surface-form {
+  overflow: auto;
+  min-height: 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  background: linear-gradient(#fff5, #fff2), var(--washi);
+  background-size: auto, var(--texture);
+}
+.surface-parameters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.surface-parameters .field {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  align-content: start;
+  font-size: 12px;
+}
+.surface-parameters input {
+  width: 100%;
+  min-width: 0;
+}
+.surface-parameters .field:has(input[type='text']) {
+  grid-column: 1/-1;
+}
+.surface-settings {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--rule);
+  padding-top: 9px;
+}
+.surface-range {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 2px 4px;
+  font-size: 12px;
+}
+.surface-range output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.surface-range input {
+  grid-column: 1/-1;
+  width: 100%;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.surface-axes {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.surface-error {
+  margin: 0;
+  color: #9c3021;
+  font-size: 12px;
+}
+dialog.surface-dialog[open] {
+  width: min(850px, calc(100vw - 16px));
+  max-height: 92dvh;
+  overflow: auto;
+}
+.surface-insert .surface-workspace {
+  height: clamp(300px, 55dvh, 510px);
+}
+.surface-dialog .dialog-foot {
+  position: sticky;
+  bottom: 0;
+  background: var(--paper);
+}
+@media (max-width: 650px) {
+  .surface-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(130px, 1fr) minmax(0, 42%);
+  }
+  .surface-view {
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .surface-form {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .surface-parameters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .surface-settings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px 12px;
+  }
+  .surface-insert .surface-workspace {
+    height: clamp(280px, 62dvh, 540px);
+  }
+}
+@media (max-height: 480px) and (min-width: 600px) {
+  .surface-insert .surface-workspace {
+    height: 49dvh;
+  }
+  .surface-form {
+    padding: 5px 10px;
+  }
+}

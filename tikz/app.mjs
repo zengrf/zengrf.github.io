@@ -19,8 +19,9 @@ import {
 import { expandMathShorthands, expandTeXShorthands, expandTeXSelection } from './math-shorthand.mjs';
 import { attachShorthandInput, openShorthandReference } from './shorthand-ui.mjs';
 import { listDiagrams, readDiagram, writeDiagram } from './diagram-model.mjs';
-import { openExamples, studioExamples } from './examples-gallery.mjs';
-import { diagramExamples, emptyDiagram } from './diagram-examples.mjs';
+import { relocateSurface, surfaceRanges } from './surface-ranges.mjs';
+import { surfacePresets, surfaceTeX } from './surface-model.mjs';
+import { emptyDiagram } from './diagram-examples.mjs';
 import { diagramLink, looksLikeDiagramLink, readDiagramLink } from './diagram-links.mjs';
 import { diagramMacros } from './diagram-macros.mjs';
 import { createCanvas, presetAt } from './canvas.mjs';
@@ -114,7 +115,7 @@ function closeVisual() {
   visualHost.replaceChildren();
   visualHost.hidden = true;
   document.querySelector('.workbench').classList.remove('in-plot');
-  if (viewing === 'plot' || viewing === 'diagram') viewing = 'auto';
+  if (['plot', 'diagram', 'surface'].includes(viewing)) viewing = 'auto';
 }
 const sourcePicker = el('select', { 'aria-label': 'Source file', hidden: true });
 $('#source').before(sourcePicker);
@@ -241,6 +242,56 @@ async function openPlot(index, reveal = true) {
     { axisIndex: index ?? 0 },
   );
 }
+async function insertSurface(id) {
+  const owner = doc;
+  const { openSurfaceDialog } = await import('./surface-workspace.mjs');
+  if (owner !== doc || $('dialog.surface-dialog[open]')) return;
+  const box = openSurfaceDialog({
+    id,
+    onInsert: async (model) => {
+      if (owner !== doc) throw new Error('The destination drawing changed. Reopen Surface plot.');
+      await placeFigure({ kind: 'surface', source: surfaceTeX(model), assets: {} });
+    },
+  });
+  box.addEventListener(
+    'close',
+    () => {
+      if (doc === owner && visualSession?.kind === 'surface') focusWorkspace();
+    },
+    { once: true },
+  );
+}
+async function openSurface(index = surfaceRanges(activeSource())[0]?.pictureIndex, reveal = true) {
+  if (reveal) revealCanvas();
+  if (visualSession?.kind === 'surface' && visualSession.index === index) {
+    focusWorkspace();
+    return;
+  }
+  closeVisual();
+  const owner = doc,
+    original = activeSource(),
+    ticket = ++visualTicket;
+  const { mountSurfaceWorkspace } = await import('./surface-workspace.mjs');
+  if (owner !== doc || ticket !== visualTicket) return;
+  index = relocateSurface(original, activeSource(), index);
+  if (index === undefined) return;
+  let session;
+  const locate = () =>
+    surfaceRanges(activeSource()).find((r) => r.pictureIndex === (session?.index ?? index));
+  const first = locate();
+  if (!first) return;
+  mountVisual('surface', first.model, mountSurfaceWorkspace, {
+    read: () => locate()?.model,
+    valid: (current) => !!current,
+    write: (_, next) => {
+      const range = locate();
+      if (!range) throw new Error('The surface source changed. Reopen the figure.');
+      return activeSource().slice(0, range.start) + surfaceTeX(next).trim() + activeSource().slice(range.end);
+    },
+  });
+  session = visualSession;
+  session.index = index;
+}
 function diagramRanges(source) {
   return source.includes('tikzcd') ? listDiagrams(source) : [];
 }
@@ -256,6 +307,8 @@ function onlyFigure(source, start, end) {
   );
 }
 function initialWorkspace(source) {
+  const surfaces = surfaceRanges(source);
+  if (surfaces.length === 1 && onlyFigure(source, surfaces[0].start, surfaces[0].end)) return 'surface';
   const diagrams = diagramRanges(source);
   if (diagrams.length === 1 && onlyFigure(source, diagrams[0].start, diagrams[0].end)) return 'diagram';
   const pics = editablePictures(source);
@@ -304,7 +357,9 @@ async function placeFigure(candidate, options = {}) {
   changeSource(next.source, { record: false });
   revealCanvas();
   try {
-    if (next.kind === 'diagram' && diagram >= 0) await openDiagram(diagram);
+    const surface = surfaceRanges(activeSource()).find((r) => r.start === next.start);
+    if (surface) await openSurface(surface.pictureIndex);
+    else if (next.kind === 'diagram' && diagram >= 0) await openDiagram(diagram);
     else if (next.kind === 'plot' && axis >= 0) await openPlot(axis);
     else if (next.kind === 'geometry' && index >= 0) {
       const target = geometryTarget(index);
@@ -450,7 +505,10 @@ async function openDiagram(index = 0, reveal = true) {
 function mountVisual(kind, model, mount, access, options = {}) {
   viewing = kind;
   setPanels('inspector', false);
-  visualHost.setAttribute('aria-label', kind === 'diagram' ? 'Diagram workspace' : 'Plot workspace');
+  visualHost.setAttribute(
+    'aria-label',
+    { diagram: 'Diagram workspace', plot: 'Plot workspace', surface: 'Surface workspace' }[kind],
+  );
   visualHost.hidden = false;
   visualHost.dataset.workspace = kind;
   document.querySelector('.workbench').classList.add('in-plot');
@@ -510,6 +568,7 @@ function snapState() {
   return {
     source: doc.source,
     viewing,
+    surfaceIndex: visualSession?.kind === 'surface' ? visualSession.index : undefined,
     diagramIndex: visualSession?.kind === 'diagram' ? visualSession.index : undefined,
     axisIndex: visualSession?.kind === 'plot' ? visualSession.instance?.getAxisIndex() : undefined,
     editFile: doc.editFile || '',
@@ -777,6 +836,7 @@ function showShapes() {
   return openShapePicker({
     trigger: shapeTool,
     active: lastShape,
+    onSurfacePlot: () => action('insert-surface'),
     hint: separate ? 'Adds the shape in a separate drawing.' : undefined,
     onChoose: (id) => {
       if (owner === doc) chooseShape(id).catch((error) => info(error.message));
@@ -827,7 +887,16 @@ function changeSource(text, { record = true, typing = false, entry } = {}) {
     if (mode !== 'off') text = expandInFile(text, mode);
   }
   const previous = doc.objects;
-  if (record && (!typing || !sourceTyping)) checkpoint();
+  const surface = !localVisualEdit && visualSession?.kind === 'surface' ? visualSession : undefined;
+  const nextIndex = surface && relocateSurface(activeSource(), text, surface.index);
+  const moved = surface && nextIndex !== surface.index;
+  if (record && (!typing || !sourceTyping || moved)) checkpoint();
+  if (moved) {
+    if (nextIndex === undefined) {
+      closeVisual();
+      viewing = 'compiled';
+    } else surface.index = nextIndex;
+  }
   sourceTyping = typing;
   clearTimeout(sourceTimer);
   if (typing)
@@ -857,6 +926,7 @@ function history(back) {
   const sameView =
     state.editFile === (doc.editFile || '') &&
     state.viewing === viewing &&
+    state.surfaceIndex === (visualSession?.kind === 'surface' ? visualSession.index : undefined) &&
     state.diagramIndex === (visualSession?.kind === 'diagram' ? visualSession.index : undefined) &&
     state.axisIndex === (visualSession?.kind === 'plot' ? visualSession.instance?.getAxisIndex() : undefined);
   if (!sameView) closeVisual();
@@ -876,7 +946,12 @@ function history(back) {
   requestSave();
   schedulePreview();
   if (!sameView) {
-    if (viewing === 'diagram' && diagramRanges(activeSource())[state.diagramIndex])
+    if (
+      viewing === 'surface' &&
+      surfaceRanges(activeSource()).some((r) => r.pictureIndex === state.surfaceIndex)
+    )
+      openSurface(state.surfaceIndex, false).catch((error) => info(error.message));
+    else if (viewing === 'diagram' && diagramRanges(activeSource())[state.diagramIndex])
       openDiagram(state.diagramIndex, false).catch((error) => info(error.message));
     else if (viewing === 'plot' && plotIn(activeSource()))
       openPlot(state.axisIndex, false).catch((error) => info(error.message));
@@ -1080,7 +1155,8 @@ async function showDocument(next, save = true, boot = false) {
   const destination =
     doc.preferDiagram && diagramRanges(activeSource()).length ? 'diagram' : initialWorkspace(activeSource());
   try {
-    if (destination === 'diagram') await openDiagram();
+    if (destination === 'surface') await openSurface();
+    else if (destination === 'diagram') await openDiagram();
     else if (destination === 'plot') await openPlot();
     else if (destination === 'geometry') {
       viewing = 'geometry';
@@ -1249,7 +1325,8 @@ function editShapes(target = geometryTarget()) {
 }
 async function editIncluded(file) {
   selectSourceFile(file);
-  if (diagramRanges(activeSource()).length) await openDiagram();
+  if (surfaceRanges(activeSource()).length) await openSurface();
+  else if (diagramRanges(activeSource()).length) await openDiagram();
   else if (plotIn(activeSource())) await openPlot();
   else if (!editShapes()) setPanels('source', true);
 }
@@ -1299,6 +1376,28 @@ function refreshBackground() {
   } else pictureSelect.hidden = true;
   const buttons = [];
   if (hasPlot) buttons.push(button('Edit plot', () => action('plot')));
+  const surfaces = surfaceRanges(activeSource());
+  if (surfaces.length === 1)
+    buttons.push(
+      button('Edit surface', () => openSurface(surfaces[0].pictureIndex).catch((e) => info(e.message))),
+    );
+  else if (surfaces.length > 1) {
+    const picker = el(
+      'select',
+      { 'aria-label': 'Surface to edit' },
+      ...surfaces.map((r, i) =>
+        el(
+          'option',
+          { value: r.pictureIndex },
+          'Surface ' + (i + 1) + ' · ' + surfacePresets.find((p) => p.id === r.model.id).label,
+        ),
+      ),
+    );
+    buttons.push(
+      picker,
+      button('Edit surface', () => openSurface(Number(picker.value)).catch((e) => info(e.message))),
+    );
+  }
   if (diagramRanges(activeSource()).length) buttons.push(button('Edit diagram', () => action('diagram')));
   if (specialView && geometryTarget()) buttons.push(button('Edit shapes', () => editShapes()));
   if (specialView && !doc.editFile) {
@@ -1419,8 +1518,22 @@ async function clipboard(text, label = 'TikZ') {
     area.select();
   }
 }
-function examples() {
-  const box = openExamples(studioExamples, (title, source) => showDocument(newDocument(title, source)));
+async function examples(collection, insert = false) {
+  const owner = doc;
+  const { openExamples, studioExamples } = await import('./examples-gallery.mjs');
+  if (doc !== owner || $('dialog.examples-gallery[open]')) return;
+  const box = openExamples(
+    studioExamples,
+    async (title, source) => {
+      if (!insert) return showDocument(newDocument(title, source));
+      const { figureCandidates } = await import('./figure-insert.mjs');
+      if (doc !== owner) throw new Error('The destination drawing changed. Reopen Insert example.');
+      const figures = figureCandidates({ title, source, assets: {} });
+      if (figures.length !== 1) throw new Error('Open this example as a document to edit its figures.');
+      await placeFigure(figures[0]);
+    },
+    { collection, insert },
+  );
   box.addEventListener(
     'close',
     () => {
@@ -1452,6 +1565,9 @@ const documentActions = new Set([
   'insert-figure',
   'shapes',
   'insert-plot',
+  'insert-surface',
+  'advanced-examples',
+  'insert-example',
   'plot',
   'diagram',
   'undo',
@@ -1725,6 +1841,15 @@ async function action(command, options = {}) {
         break;
       case 'file':
         await fileMenu();
+        break;
+      case 'insert-example':
+        examples(undefined, true);
+        break;
+      case 'advanced-examples':
+        examples('Advanced');
+        break;
+      case 'insert-surface':
+        await insertSurface(options.surfaceId);
         break;
       case 'examples':
         await examples();
@@ -2148,7 +2273,7 @@ async function initialize() {
   } catch {}
   let route, routeError;
   try {
-    route = linkedDocument();
+    route = await linkedDocument();
   } catch (error) {
     routeError = error.message;
   }
@@ -2160,11 +2285,13 @@ async function initialize() {
   uiPressed('snap', snap);
   document.documentElement.dataset.ready = 'true';
 }
-function linkedDocument() {
+async function linkedDocument() {
   if (location.hash.startsWith('#diagram=')) return imported('Shared diagram', location.href);
   const name = new URLSearchParams(location.hash.slice(1)).get('example');
-  const sample = name && diagramExamples.find(([title]) => title.toLowerCase().replaceAll(' ', '-') === name);
-  return sample ? newDocument(sample[0], sample[1]) : null;
+  if (!name) return null;
+  const { studioExamples, exampleKey, exampleDocumentSource } = await import('./examples-gallery.mjs');
+  const sample = studioExamples.find(([title]) => exampleKey(title) === name);
+  return sample ? newDocument(sample[0], await exampleDocumentSource(sample)) : null;
 }
 function clearRoute() {
   window.history.replaceState(null, '', location.pathname + location.search);
@@ -2173,6 +2300,9 @@ async function openToolRoute() {
   const command = {
     '#insert-figure': 'insert-figure',
     '#shapes': 'shapes',
+    '#surfaces': 'insert-surface',
+    '#examples': 'examples',
+    '#advanced-examples': 'advanced-examples',
     '#shorthands': 'shorthands',
     '#insert-diagram': 'insert-diagram',
   }[location.hash];
@@ -2186,7 +2316,7 @@ window.addEventListener('hashchange', async () => {
   try {
     await startup;
     if (await openToolRoute()) return;
-    const next = linkedDocument();
+    const next = await linkedDocument();
     if (next) {
       await showDocument(next);
       clearRoute();

@@ -205,6 +205,7 @@ try {
   assert.equal(interrupted, 2);
   console.log('PASS offline installation recovered after interrupted downloads');
   await click('examples');
+  await checkPage('examples gallery', "!!document.querySelector('dialog.examples-gallery[open]')");
   await evaluate(
     "Array.from(document.querySelectorAll('dialog[open] button')).find(b=>b.textContent==='Tangent circles').click()",
   );
@@ -354,14 +355,11 @@ try {
     return !canvas.dispatchEvent(event);
   }
   const currentSource = () => evaluate("document.querySelector('#source').value");
-  const buttonByText = (selector, text) =>
-    evaluate(
-      'Array.from(document.querySelectorAll(' +
-        JSON.stringify(selector) +
-        ')).find(b=>b.textContent.trim()===' +
-        JSON.stringify(text) +
-        ').click()',
-    );
+  const buttonByText = async (selector, text) => {
+    const target = `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
+    await checkPage('button ' + text, 'Boolean(' + target + ')');
+    await evaluate(target + '.click()');
+  };
   assert.equal(await evaluate('(' + pasteTeX.toString() + ')(' + JSON.stringify(mixed) + ')'), true);
   await checkPage(
     'pasted source and two compiled pages',
@@ -868,6 +866,81 @@ try {
   console.log(
     'PASS shape pull-up gallery, keyboard selection and cancel, tap-to-place, phone drag, undo/redo, and editable standalone TeX export',
   );
+
+  // Open an advanced diagram by subject, then place a native surface beside it.
+  const setControl = (label, value, event) =>
+    evaluate(`(() => {
+      const control = document.querySelector(${JSON.stringify('[aria-label="' + label + '"]')});
+      control.value = ${JSON.stringify(value)};
+      control.dispatchEvent(new Event(${JSON.stringify(event)}, {bubbles:true}));
+    })()`);
+  const visibleExamples = () =>
+    evaluate("Array.from(document.querySelectorAll('.example-grid button:not([hidden])'), b => b.textContent)");
+  await click('file');
+  await buttonByText('#file-dialog button', 'Examples');
+  await setControl('Search examples', 'exact rows', 'input');
+  await setControl('Example collection', 'Starter', 'change');
+  assert.deepEqual(await visibleExamples(), []);
+  assert.equal(await evaluate("document.querySelector('.example-body [role=status]').hidden"), false);
+  await setControl('Example collection', 'Advanced', 'change');
+  assert.deepEqual(await visibleExamples(), ['Subquotient nine lemma']);
+  await checkPage(
+    'advanced example thumbnail',
+    "document.querySelector('.example-grid button:not([hidden]) img')?.naturalWidth>0",
+  );
+  await buttonByText('.example-grid button:not([hidden])', 'Subquotient nine lemma');
+  await checkPage(
+    'editable advanced diagram',
+    "document.querySelector('#document-title').value==='Subquotient nine lemma' && document.querySelectorAll('.dw-board .dg-arrow').length===24",
+  );
+  const neighbor = await currentSource();
+  await click('inspector');
+  await buttonByText('#inspector button', 'Surface plot…');
+  await checkPage(
+    'surface insertion preview',
+    "!!document.querySelector('.surface-dialog[open] .surface-board path[data-family]')",
+  );
+  await setControl('Surface family', 'hyperbolic-paraboloid', 'change');
+  await setControl('Z scale c', '1.75', 'change');
+  assert.equal(await currentSource(), neighbor);
+  await buttonByText('.surface-dialog button', 'Insert surface');
+  const activeSurface = '.plot-host:not([hidden]) .surface-workspace';
+  await checkPage(
+    'inserted surface on its own canvas',
+    `!document.querySelector('.surface-dialog[open]') && !!document.querySelector('${activeSurface} .surface-board path[data-family]')`,
+  );
+  const { surfaceRanges } = await import('../tikz/surface-ranges.mjs');
+  const withSurface = await currentSource();
+  const [initialRange] = surfaceRanges(withSurface);
+  assert.equal(initialRange.model.id, 'hyperbolic-paraboloid');
+  assert.equal(initialRange.model.c, 1.75);
+  assert.ok(withSurface.slice(0, initialRange.start).includes(neighbor.trim()));
+  await setControl('Z scale c', '2.25', 'change');
+  const afterSurfaceEdit = await currentSource();
+  const [editedRange] = surfaceRanges(afterSurfaceEdit);
+  assert.equal(editedRange.model.c, 2.25);
+  assert.equal(afterSurfaceEdit.slice(0, editedRange.start), withSurface.slice(0, initialRange.start));
+  assert.equal(afterSurfaceEdit.slice(editedRange.end), withSurface.slice(initialRange.end));
+  for (const [action, expectedSource] of [
+    ['undo', withSurface],
+    ['undo', neighbor],
+    ['redo', withSurface],
+    ['redo', afterSurfaceEdit],
+  ]) {
+    await click(action);
+    assert.equal(await currentSource(), expectedSource);
+  }
+  await checkPage(
+    'surface controls restored by redo',
+    `document.querySelector('${activeSurface} input[aria-label="Z scale c"]')?.valueAsNumber===2.25`,
+  );
+  await buttonByText(activeSurface + ' button', 'Done');
+  await checkPage(
+    'compiled diagram and surface',
+    "!document.querySelector('.surface-workspace') && document.querySelector('.compiled-board').dataset.stale==='false' && !!document.querySelector('.compiled-figure img')",
+  );
+  assert.deepEqual(await evaluate('pageErrors'), []);
+  console.log('PASS example search and collections, advanced diagram, surface draft, native placement and editing, undo/redo and local proof');
 } catch (error) {
   if (evaluate) {
     const state = await evaluate(

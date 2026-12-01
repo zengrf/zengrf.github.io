@@ -16,6 +16,14 @@ To construct common tangents, draw two circles and Shift-click to select both. C
 
 The editor uses IndexedDB for local drafts. Browser storage is specific to a browser and site. Use project ZIPs to move between devices and for independent backups. A second tab writing a stale draft creates a recovered copy.
 
+## Mathematical presets and surface plots
+
+The **Shapes** gallery includes subject-specific schematics and wireframe stamps. Search for a mathematical name such as *Dynkin*, *Newton polygon*, or *hyperboloid*. These shapes work with the drawing’s sizing, styling and snapping tools.
+
+For a surface defined by an equation, choose **Shapes → Plot a surface…** or **Inspector → Insert → Surface plot…**. Select a family, set its parameters and grid density, then drag the mesh or use the arrow keys to rotate it. **Function graph** accepts a height function in x and y over the displayed domain, with z clipping. The exported TikZ contains sampled 3D coordinates and their orthographic projection. Reopening the generated picture restores its parameter controls. A hand-edited mesh is preserved as ordinary TeX. [Open the surface editor](https://zengrf.github.io/tikz/#surfaces).
+
+**File → Examples** can be searched by subject or filtered to advanced constructions and surface plots. Each preview is rendered from the same TeX that opens in the editor. Choose **Inspector → Insert → Example…** to add a worked example as a separate figure in your current document. [Browse the advanced examples](https://zengrf.github.io/tikz/#advanced-examples).
+
 ## Plotting a plane curve
 
 Choose **Plot → Add → Curve equation**. Enter `y=sin(x)`, `x=y^2`, `(cos(t),sin(2*t))`, `r=1+cos(t)`, or `y^2=x^3-x`. Set the domain and angle units in the same dialog. For a working example, open **File → Examples → Nodal cubic**. Add a point at the origin and cycle the snap targets with `]` to choose a branch before constructing its tangent.
