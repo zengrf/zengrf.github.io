@@ -3,6 +3,7 @@ import { geometryExample, nodalCubicExample, plotExample, squareExample } from '
 import { diagramExamples } from './diagram-examples.mjs';
 import { exampleArtwork, exampleKey, featuredTitles } from './featured-examples.mjs';
 export { exampleKey, examplePreviewName } from './featured-examples.mjs';
+import { sceneExamples } from './scene3d-examples.mjs';
 import { advancedExamples } from './advanced-examples.mjs';
 import { surfaceDefaults, surfaceTeX } from './surface-model.mjs';
 
@@ -33,6 +34,7 @@ export const studioExamples = [
     subject,
     keywords,
   ]),
+  ...sceneExamples,
   ...surfaces.map(([title, id]) => [
     title,
     () => surfaceTeX(surfaceDefaults(id)),
@@ -56,7 +58,7 @@ export function openExamples(samples, onOpen, { collection = 'All examples', ins
   const filter = el(
     'select',
     { 'aria-label': 'Example collection' },
-    ...['All examples', 'Featured', 'Advanced', 'Surface plots', 'Starter'].map((v) =>
+    ...['All examples', 'Featured', 'Advanced', '3D scenes', 'Surface plots', 'Starter'].map((v) =>
       el('option', { value: v }, v),
     ),
   );

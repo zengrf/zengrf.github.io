@@ -19,8 +19,11 @@ import {
 import { expandMathShorthands, expandTeXShorthands, expandTeXSelection } from './math-shorthand.mjs';
 import { attachShorthandInput, openShorthandReference } from './shorthand-ui.mjs';
 import { listDiagrams, readDiagram, writeDiagram } from './diagram-model.mjs';
-import { relocateSurface, surfaceRanges } from './surface-ranges.mjs';
-import { surfacePresets, surfaceTeX } from './surface-model.mjs';
+import { relocateSurface } from './surface-ranges.mjs';
+import { sceneRanges, surfaceToScene, replaceScenePicture } from './scene3d-pictures.mjs';
+import { sceneTeX } from './scene3d-tex.mjs';
+import { sceneDefaults } from './scene3d-model.mjs';
+import { surfaceDefaults } from './surface-model.mjs';
 import { emptyDiagram } from './diagram-examples.mjs';
 import { diagramLink, looksLikeDiagramLink, readDiagramLink } from './diagram-links.mjs';
 import { diagramMacros } from './diagram-macros.mjs';
@@ -33,7 +36,7 @@ import { shapePresets, presetById } from './shape-presets.mjs';
 import { openShapePicker, shapeThumbnail } from './shape-picker.mjs';
 import { rasterInfo } from './raster-info.mjs';
 import { imageInNode, imageLayer } from './picture-image.mjs';
-import { containsPlotSeries, axesIn } from './plot-tex.mjs';
+import { containsPlotSeries, axesIn, axisIs3D } from './plot-tex.mjs';
 import { normalizeGrid } from './grid.mjs';
 import { editGrid } from './grid-dialog.mjs';
 import { editablePictures, parseTikz, updateTikz, standalone, selectionTikz } from './source.mjs';
@@ -217,7 +220,8 @@ function revealCanvas() {
   cancelPreview();
 }
 function plotIn(source) {
-  return axesIn(source).length > 0 || containsPlotSeries(source);
+  const axes = axesIn(source);
+  return axes.length ? axes.some((axis) => !axisIs3D(source, axis)) : containsPlotSeries(source);
 }
 async function openPlot(index, reveal = true) {
   if (reveal) revealCanvas();
@@ -229,6 +233,19 @@ async function openPlot(index, reveal = true) {
     return;
   }
   if (doc.editFile && !/\.(?:tex|ltx|latex|pgf|tikz)$/i.test(doc.editFile)) selectSourceFile('');
+  const source = activeSource(),
+    axes = axesIn(source);
+  if (axes.length && index === undefined) index = axes.findIndex((axis) => !axisIs3D(source, axis));
+  if (index === -1 || (axes[index] && axisIs3D(source, axes[index]))) {
+    const scene = sceneRanges(source).find(
+      (range) => index === -1 || (range.start <= axes[index].start && axes[index].end <= range.end),
+    );
+    if (scene) return openSurface(scene.pictureIndex);
+    closeVisual();
+    viewing = 'compiled';
+    showSpecial();
+    return;
+  }
   const ticket = ++visualTicket,
     owner = doc;
   const [ui, fragment] = await Promise.all([import('./plot-workspace.mjs'), import('./plot-fragment.mjs')]);
@@ -250,15 +267,15 @@ async function openPlot(index, reveal = true) {
     { axisIndex: index ?? 0 },
   );
 }
-async function insertSurface(id) {
+async function insertSurface(id, model = surfaceToScene(surfaceDefaults(id || 'ellipsoid'))) {
   const owner = doc;
-  const { openSurfaceDialog } = await import('./surface-workspace.mjs');
-  if (owner !== doc || $('dialog.surface-dialog[open]')) return;
-  const box = openSurfaceDialog({
-    id,
+  const { openSceneDialog } = await import('./scene3d-workspace.mjs');
+  if (owner !== doc || document.querySelector('dialog[open]')) return;
+  const box = openSceneDialog({
+    model,
     onInsert: async (model) => {
-      if (owner !== doc) throw new Error('The destination drawing changed. Reopen Surface plot.');
-      await placeFigure({ kind: 'surface', source: surfaceTeX(model), assets: {} });
+      if (owner !== doc) throw new Error('The destination drawing changed. Reopen the 3D editor.');
+      await placeFigure({ kind: 'scene3d', source: sceneTeX(model), assets: {} });
     },
   });
   box.addEventListener(
@@ -269,7 +286,7 @@ async function insertSurface(id) {
     { once: true },
   );
 }
-async function openSurface(index = surfaceRanges(activeSource())[0]?.pictureIndex, reveal = true) {
+async function openSurface(index = sceneRanges(activeSource())[0]?.pictureIndex, reveal = true) {
   if (reveal) revealCanvas();
   if (visualSession?.kind === 'surface' && visualSession.index === index) {
     focusWorkspace();
@@ -279,22 +296,21 @@ async function openSurface(index = surfaceRanges(activeSource())[0]?.pictureInde
   const owner = doc,
     original = activeSource(),
     ticket = ++visualTicket;
-  const { mountSurfaceWorkspace } = await import('./surface-workspace.mjs');
+  const { mountSceneWorkspace } = await import('./scene3d-workspace.mjs');
   if (owner !== doc || ticket !== visualTicket) return;
-  index = relocateSurface(original, activeSource(), index);
+  index = relocateSurface(original, activeSource(), index, sceneRanges);
   if (index === undefined) return;
   let session;
-  const locate = () =>
-    surfaceRanges(activeSource()).find((r) => r.pictureIndex === (session?.index ?? index));
+  const locate = () => sceneRanges(activeSource()).find((r) => r.pictureIndex === (session?.index ?? index));
   const first = locate();
   if (!first) return;
-  mountVisual('surface', first.model, mountSurfaceWorkspace, {
+  mountVisual('surface', first.model, mountSceneWorkspace, {
     read: () => locate()?.model,
     valid: (current) => !!current,
     write: (_, next) => {
       const range = locate();
-      if (!range) throw new Error('The surface source changed. Reopen the figure.');
-      return activeSource().slice(0, range.start) + surfaceTeX(next).trim() + activeSource().slice(range.end);
+      if (!range) throw new Error('The 3D scene source changed. Reopen the figure.');
+      return replaceScenePicture(activeSource(), range, next);
     },
   });
   session = visualSession;
@@ -315,7 +331,7 @@ function onlyFigure(source, start, end) {
   );
 }
 function initialWorkspace(source) {
-  const surfaces = surfaceRanges(source);
+  const surfaces = sceneRanges(source);
   if (surfaces.length === 1 && onlyFigure(source, surfaces[0].start, surfaces[0].end)) return 'surface';
   const diagrams = diagramRanges(source);
   if (diagrams.length === 1 && onlyFigure(source, diagrams[0].start, diagrams[0].end)) return 'diagram';
@@ -330,13 +346,14 @@ function initialWorkspace(source) {
       let rest = maskTex(source.slice(pic.body, pic.end));
       for (const axis of axes.slice().reverse())
         rest = rest.slice(0, axis.start - pic.body) + rest.slice(axis.end - pic.body);
-      if (!rest.trim()) return 'plot';
+      if (!rest.trim() && axes.some((axis) => !axisIs3D(source, axis))) return 'plot';
     }
     if (doc.objects.length && !preserved.some((r) => !['preamble', 'trailing source'].includes(r.kind)))
       return 'geometry';
   }
   const axes = axesIn(source);
-  if (axes.length === 1 && onlyFigure(source, axes[0].start, axes[0].end)) return 'plot';
+  if (axes.length === 1 && !axisIs3D(source, axes[0]) && onlyFigure(source, axes[0].start, axes[0].end))
+    return 'plot';
 }
 async function insertPlot() {
   const owner = doc,
@@ -365,7 +382,7 @@ async function placeFigure(candidate, options = {}) {
   changeSource(next.source, { record: false });
   revealCanvas();
   try {
-    const surface = surfaceRanges(activeSource()).find((r) => r.start === next.start);
+    const surface = sceneRanges(activeSource()).find((r) => r.start === next.start);
     if (surface) await openSurface(surface.pictureIndex);
     else if (next.kind === 'diagram' && diagram >= 0) await openDiagram(diagram);
     else if (next.kind === 'plot' && axis >= 0) await openPlot(axis);
@@ -515,7 +532,7 @@ function mountVisual(kind, model, mount, access, options = {}) {
   setPanels('inspector', false);
   visualHost.setAttribute(
     'aria-label',
-    { diagram: 'Diagram workspace', plot: 'Plot workspace', surface: 'Surface workspace' }[kind],
+    { diagram: 'Diagram workspace', plot: 'Plot workspace', surface: '3D scene workspace' }[kind],
   );
   visualHost.hidden = false;
   visualHost.dataset.workspace = kind;
@@ -749,9 +766,19 @@ function refreshInspector() {
     clearPreview: () => canvas.clearPreview(),
     markKey: (enabled) => canvas.markKey(enabled),
   });
-  const special = diagramRanges(activeSource()).length ? 'diagram' : plotIn(activeSource()) ? 'plot' : null;
+  const special = sceneRanges(activeSource()).length
+    ? 'scene3d'
+    : diagramRanges(activeSource()).length
+      ? 'diagram'
+      : plotIn(activeSource())
+        ? 'plot'
+        : null;
   if (special)
-    inspector.prepend(button(special === 'plot' ? 'Edit plot' : 'Edit diagram', () => action(special)));
+    inspector.prepend(
+      button({ scene3d: 'Edit 3D scene', plot: 'Edit plot', diagram: 'Edit diagram' }[special], () =>
+        action(special),
+      ),
+    );
   if (preserved.length) {
     const items = preserved.filter((r) => !['preamble', 'trailing source'].includes(r.kind));
     if (items.length) {
@@ -904,7 +931,7 @@ function changeSource(text, { record = true, typing = false, entry } = {}) {
   }
   const previous = doc.objects;
   const surface = !localVisualEdit && visualSession?.kind === 'surface' ? visualSession : undefined;
-  const nextIndex = surface && relocateSurface(activeSource(), text, surface.index);
+  const nextIndex = surface && relocateSurface(activeSource(), text, surface.index, sceneRanges);
   const moved = surface && nextIndex !== surface.index;
   if (record && (!typing || !sourceTyping || moved)) checkpoint();
   if (moved) {
@@ -964,7 +991,7 @@ function history(back) {
   if (!sameView) {
     if (
       viewing === 'surface' &&
-      surfaceRanges(activeSource()).some((r) => r.pictureIndex === state.surfaceIndex)
+      sceneRanges(activeSource()).some((r) => r.pictureIndex === state.surfaceIndex)
     )
       openSurface(state.surfaceIndex, false).catch((error) => info(error.message));
     else if (viewing === 'diagram' && diagramRanges(activeSource())[state.diagramIndex])
@@ -1337,15 +1364,14 @@ function editShapes(target = geometryTarget()) {
 }
 async function editIncluded(file) {
   selectSourceFile(file);
-  if (surfaceRanges(activeSource()).length) await openSurface();
+  if (sceneRanges(activeSource()).length) await openSurface();
   else if (diagramRanges(activeSource()).length) await openDiagram();
   else if (plotIn(activeSource())) await openPlot();
   else if (!editShapes()) setPanels('source', true);
 }
 function refreshBackground() {
   const hasPlot =
-    /\\(?:addplot|begin\s*\{(?:axis|semilog|loglog))/.test(activeSource()) &&
-    (axesIn(activeSource()).length > 0 || containsPlotSeries(activeSource()));
+    /\\(?:addplot|begin\s*\{(?:axis|semilog|loglog))/.test(activeSource()) && plotIn(activeSource());
   const blank = activeSource().replace(/\\(begin|end)\{tikzpicture\}|%[^\n]*|\s/g, '') === '';
   const pictures = editablePictures(activeSource());
   const mixed =
@@ -1388,26 +1414,26 @@ function refreshBackground() {
   } else pictureSelect.hidden = true;
   const buttons = [];
   if (hasPlot) buttons.push(button('Edit plot', () => action('plot')));
-  const surfaces = surfaceRanges(activeSource());
+  const surfaces = sceneRanges(activeSource());
   if (surfaces.length === 1)
     buttons.push(
-      button('Edit surface', () => openSurface(surfaces[0].pictureIndex).catch((e) => info(e.message))),
+      button('Edit 3D scene', () => openSurface(surfaces[0].pictureIndex).catch((e) => info(e.message))),
     );
   else if (surfaces.length > 1) {
     const picker = el(
       'select',
-      { 'aria-label': 'Surface to edit' },
+      { 'aria-label': '3D scene to edit' },
       ...surfaces.map((r, i) =>
         el(
           'option',
           { value: r.pictureIndex },
-          'Surface ' + (i + 1) + ' · ' + surfacePresets.find((p) => p.id === r.model.id).label,
+          'Scene ' + (i + 1) + ' · ' + (r.model.objects[0]?.name || 'Empty scene'),
         ),
       ),
     );
     buttons.push(
       picker,
-      button('Edit surface', () => openSurface(Number(picker.value)).catch((e) => info(e.message))),
+      button('Edit 3D scene', () => openSurface(Number(picker.value)).catch((e) => info(e.message))),
     );
   }
   if (diagramRanges(activeSource()).length) buttons.push(button('Edit diagram', () => action('diagram')));
@@ -1579,6 +1605,7 @@ const documentActions = new Set([
   'insert-figure',
   'shapes',
   'insert-plot',
+  'scene3d',
   'insert-surface',
   'advanced-examples',
   'featured-examples',
@@ -1867,6 +1894,12 @@ async function action(command, options = {}) {
         break;
       case 'advanced-examples':
         examples('Advanced');
+        break;
+      case 'scene3d':
+        if (sceneRanges(activeSource()).length) await openSurface();
+        else if (!doc.editFile && (!doc.source.trim() || doc.source.trim() === EMPTY.trim()))
+          await placeFigure({ kind: 'scene3d', source: sceneTeX(sceneDefaults()), assets: {} });
+        else await insertSurface(undefined, sceneDefaults());
         break;
       case 'insert-surface':
         await insertSurface(options.surfaceId);
@@ -2203,7 +2236,7 @@ document.addEventListener('paste', (e) => {
       .catch((error) => info(error.message));
   }
 });
-const boardSelector = '#canvas, .compiled-figure, .dw-board, .pw-viewport > svg, .surface-board';
+const boardSelector = '#canvas, .compiled-figure, .dw-board, .pw-viewport > svg, .s3-board, .surface-board';
 function contextMenu(event, keyboard = false) {
   const board = event.target.closest?.(boardSelector);
   if (!board || isInput(event.target) || document.querySelector('dialog[open]')) return false;
@@ -2256,7 +2289,10 @@ function gestureGuide() {
       'Navigate',
       'Slide two fingers or scroll the mouse wheel to pan. Pinch or hold ' + (mac ? 'Command' : 'Ctrl') + ' while scrolling to zoom. Space-drag also pans.',
     ],
-    ['Surface', 'Drag to orbit. In Safari, twist two fingers to rotate.'],
+    [
+      '3D scene',
+      'Drag empty space to orbit. Select a work plane to draw or move handles. In Safari, twist two fingers to rotate.',
+    ],
     ['View', 'F or Shift+1 to fit · Shift+2 to fit selection · 0 for actual size · + / − to zoom'],
     ['Object actions', 'Secondary-click an object, or focus the canvas and press Shift+F10.'],
     [
@@ -2399,6 +2435,7 @@ async function openToolRoute() {
     '#shapes': 'shapes',
     '#gestures': 'keys',
     '#surfaces': 'insert-surface',
+    '#3d': 'scene3d',
     '#examples': 'examples',
     '#featured-examples': 'featured-examples',
     '#advanced-examples': 'advanced-examples',

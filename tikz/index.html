@@ -26,7 +26,7 @@
   <link rel="stylesheet" href="./diagram-workspace.css">
   <link rel="stylesheet" href="./figure-picker.css">
   <link rel="stylesheet" href="./shape-picker.css">
-  <link rel="stylesheet" href="./surface-workspace.css">
+  <link rel="stylesheet" href="./scene3d-workspace.css">
   <script defer src="./offline.js"></script>
   <script type="module" src="./app.mjs"></script>
 </head>
@@ -52,6 +52,7 @@
     <symbol id="i-actions" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></symbol>
     <symbol id="i-inspector" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
     <symbol id="i-snap" viewBox="0 0 24 24"><path d="M4 4h5v9a3 3 0 0 0 6 0V4h5v9a8 8 0 0 1-16 0zM4 8h5m6 0h5"/></symbol>
+    <symbol id="i-scene3d" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 10 9-5m-9 5L3 7m9 5v10"/></symbol>
     <symbol id="i-plot" viewBox="0 0 24 24"><path d="M3 3v17h18M5 16c3 0 2-9 6-9s4 11 10-3"/></symbol>
     <symbol id="i-diagram" viewBox="0 0 24 24"><path d="M4 4h3v3H4zm13 0h3v3h-3zM4 17h3v3H4zm13 0h3v3h-3zM9 5.5h5.5l-2-2m6 5.5v5.5l2-2m-15-3.5v5.5l2-2m1.5 6h5.5l-2-2"/></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><path d="M8 3v18m8-18v18M3 8h18M3 16h18"/></symbol>
@@ -102,7 +103,7 @@
             </button>
           </div>
           <div class="tool-group"><button type="button" class="tool" data-tool="label" aria-label="Math label" title="Math label" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-label"></use></svg><span>Math label</span></button></div>
-          <div class="tool-group"><button type="button" class="tool" data-action="diagram" aria-label="Diagram workspace" title="Diagram workspace"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-diagram"></use></svg><span>Diagram</span></button><button type="button" class="tool" data-action="plot" aria-label="Plot workspace" title="Plot workspace"><svg class="icon" aria-hidden="true"><use href="#i-plot"></use></svg><span>Plot</span></button></div>
+          <div class="tool-group"><button type="button" class="tool" data-action="diagram" aria-label="Diagram workspace" title="Diagram workspace"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-diagram"></use></svg><span>Diagram</span></button><button type="button" class="tool" data-action="plot" aria-label="Plot workspace" title="Plot workspace"><svg class="icon" aria-hidden="true"><use href="#i-plot"></use></svg><span>Plot</span></button><button type="button" class="tool" data-action="scene3d" aria-label="3D scene workspace" title="3D scene workspace"><svg class="icon" aria-hidden="true"><use href="#i-scene3d"></use></svg><span>3D</span></button></div>
         </div>
       </nav>
       <section id="canvas-area" class="drawing-bay" aria-label="Drawing surface">

@@ -1,4 +1,9 @@
 export const commands = [
+  [
+    'scene3d',
+    'Open 3D scene editor',
+    'three dimensional spatial geometry vector solid plane coordinate xyz constructions camera orbit curve',
+  ],
   ['new', 'New figure'],
   ['open', 'Open TeX or project ZIP'],
   ['paste-tex', 'Paste TeX', 'import latex math figure diagram clipboard'],
@@ -8,7 +13,7 @@ export const commands = [
   ['advanced-examples', 'Advanced examples', 'mathematics gallery subject diagram templates'],
   [
     'insert-surface',
-    'Insert surface plot',
+    'Insert 3D scene…',
     '3D quadric grid parametric wireframe z=f(x,y) torus hyperboloid paraboloid sphere',
   ],
   ['file', 'Files and local drafts'],

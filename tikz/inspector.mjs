@@ -265,7 +265,7 @@ export function drawInspector(root, doc, ids, api) {
           ['Existing figure…', 'insert-figure'],
           ['Example…', 'insert-example'],
           ['Plot', 'insert-plot'],
-          ['Surface plot…', 'insert-surface'],
+          ['3D scene…', 'insert-surface'],
         ]),
       ),
     );

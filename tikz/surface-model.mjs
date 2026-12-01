@@ -190,9 +190,11 @@ function silhouetteCurves(mesh) {
   return chains;
 }
 
-export function surfaceScene(config, { thumbnail = false, interactive = false } = {}) {
-  const m = surfaceDefinition(config),
-    { p, point } = m,
+export function surfaceScene(config, options) {
+  return surfaceDefinitionScene(surfaceDefinition(config), options);
+}
+export function surfaceDefinitionScene(m, { thumbnail = false, interactive = false, visitWorldMesh } = {}) {
+  const { p, point } = m,
     { project, basis } = camera(p);
   const meshBounds = limits(),
     bounds = limits(),
@@ -205,9 +207,11 @@ export function surfaceScene(config, { thumbnail = false, interactive = false } 
   let near = -Infinity,
     far = Infinity;
   for (let part = 0; part < m.patches; part++) {
+    const worldMesh = visitWorldMesh && Array.from({ length: vertical + 1 }, () => []);
     const mesh = Array.from({ length: vertical + 1 }, (_, j) =>
       Array.from({ length: n + 1 }, (_, i) => {
         const xyz = point(i / n, j / vertical, part);
+        if (worldMesh) worldMesh[j].push(xyz);
         if (!xyz) return null;
         xyz.forEach((v, k) => {
           worldLow[k] = Math.min(worldLow[k], v);
@@ -222,6 +226,7 @@ export function surfaceScene(config, { thumbnail = false, interactive = false } 
       }),
     );
     meshes.push(mesh);
+    if (visitWorldMesh) visitWorldMesh(worldMesh);
   }
   if (!Number.isFinite(meshBounds.left)) throw new Error('No visible surface in these coordinate ranges.');
   const span = Math.max(
@@ -298,7 +303,9 @@ export function surfaceScene(config, { thumbnail = false, interactive = false } 
       const periodicFixed = fixedU ? m.wrapU : m.wrapV,
         periodicVary = fixedU ? m.wrapV : m.wrapU;
       const count = density * (periodicFixed ? 2 : 1);
-      const steps = fast ? (periodicVary ? 36 : 24) : periodicVary ? 72 : 48;
+      const steps = m.samples
+        ? (fast ? Math.min(32, m.samples) : m.samples)
+        : fast ? (periodicVary ? 36 : 24) : periodicVary ? 72 : 48;
       for (let k = 0; k <= count - (periodicFixed ? 1 : 0); k++) {
         const border = !periodicFixed && (k === 0 || k === count);
         const uv = Array.from({ length: steps + 1 }, (_, j) =>

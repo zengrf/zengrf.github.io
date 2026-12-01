@@ -232,7 +232,7 @@ function number(input, key, low, high) {
 }
 // A narrow pole can lie between mesh samples even when its height at both
 // endpoints is small. Record signs of the denominator factors at each sample.
-function branchRegions(text) {
+export function branchRegions(text) {
   const { ast, evaluate: evaluateExpressionNode } = expressionParts(text);
   const guards = [];
   function factor(node) {

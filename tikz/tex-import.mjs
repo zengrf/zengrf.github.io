@@ -88,6 +88,7 @@ export function preambleEnd(text, inputs = new Map()) {
     usepgfplotslibrary: 1,
     PassOptionsToPackage: 2,
     definecolor: 3,
+    tdplotsetmaincoords: 2,
     colorlet: 2,
     tikzset: 1,
     tikzstyle: 1,
@@ -352,6 +353,7 @@ export function prepareTeX(source, assets = {}) {
   head.push(...mathPackageLines(probe, head.join('\n') + '\n' + clean.slice(0, p), assets));
   if (article) head.push('\\pagestyle{empty}');
   const autoPackages = [
+    [/\\tdplot[a-zA-Z]+\b|\btdplot_(?:main|rotated)_coords\b/, 'tikz-3dplot'],
     [/\\begin\s*\{tikzcd\}/, 'tikz-cd'],
     [/\\begin\s*\{circuitikz\}/, 'circuitikz'],
     [/\\(?:chemfig|schemestart)\b/, 'chemfig'],

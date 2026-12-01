@@ -120,6 +120,10 @@ export function axesIn(source) {
   }
   return found;
 }
+export function axisIs3D(source, axis) {
+  const body = source.slice(axis.body, axis.close);
+  return body.includes('\\addplot3') && /\\addplot3\+?(?![A-Za-z@0-9])/.test(maskTex(body));
+}
 export function seriesAt(source, text, start) {
   const match = /^\\addplot(\+?)(?![a-zA-Z@0-9])/.exec(text.slice(start, start + 15));
   if (!match) return null;

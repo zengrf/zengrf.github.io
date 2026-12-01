@@ -1,7 +1,9 @@
-import { readSurface, surfaceMarker } from './surface-model.mjs';
+import { surfaceMarker } from './surface-model.mjs';
+import { sceneTeX } from './scene3d-tex.mjs';
+import { readScenePicture } from './scene3d-pictures.mjs';
 import { editablePictures, parseTikz } from './source.mjs';
 import { listDiagrams } from './diagram-model.mjs';
-import { axesIn, group, maskTex, patch, skip } from './plot-tex.mjs';
+import { axesIn, axisIs3D, group, maskTex, patch, skip } from './plot-tex.mjs';
 import { documentLayout, preambleEnd, prepareTeX, tikzScopes } from './tex-import.mjs';
 import { expandTeXShorthands } from './math-shorthand.mjs';
 import { expandTeXAssets, isTeXInput } from './shorthand-files.mjs';
@@ -12,6 +14,7 @@ const utf8 = new TextDecoder(),
   encode = new TextEncoder();
 const picture = (body) => '\\begin{tikzpicture}\n' + body + '\n\\end{tikzpicture}';
 const kinds = {
+  scene3d: '3D scene',
   surface: 'Surface plot',
   geometry: 'Drawing',
   plot: 'Plot',
@@ -26,11 +29,15 @@ function parts(source) {
   if (layout.begin !== undefined) {
     if (layout.end === undefined) throw new Error('Finish the source document before inserting a figure.');
     const after = layout.begin + /^\\begin\s*\{document\}/.exec(mask.slice(layout.begin))[0].length;
-    return { preamble: source.slice(0, layout.begin), body: source.slice(after, layout.end) };
+    return {
+      prefix: source.slice(0, after),
+      preamble: source.slice(0, layout.begin),
+      body: source.slice(after, layout.end),
+    };
   }
   if (layout.hasClass) throw new Error('The source document is missing its document environment.');
   const after = preambleEnd(mask);
-  return { preamble: source.slice(0, after), body: source.slice(after) };
+  return { prefix: source.slice(0, after), preamble: source.slice(0, after), body: source.slice(after) };
 }
 
 const arity = {
@@ -46,6 +53,7 @@ const arity = {
   tikzset: 1,
   tikzcdset: 1,
   pgfplotsset: 1,
+  tdplotsetmaincoords: 2,
   pgfkeys: 1,
   pgfmathsetmacro: 2,
   pgfmathtruncatemacro: 2,
@@ -80,6 +88,7 @@ const primitive = /^[egx]?def$/;
 const macros =
   /^(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|pgfmath(?:truncate|set)macro|[egx]?def)$/;
 const figurePackageUse = {
+  'tikz-3dplot': /\\tdplot[a-zA-Z]+\b|\btdplot_(?:main|rotated)_coords\b/,
   'tikz-cd': /tikzcd|commutative diagrams|\\arrow\b/,
   pgfplots: /(?:axis|groupplot)\}|\\(?:addplot|pgfplots|usepgfplotslibrary)/,
   geometry: /\\(?:geometry|newgeometry|restoregeometry)\b/,
@@ -185,13 +194,16 @@ function usedDeclarations(source, records) {
     source +
     '\n' +
     used
-      .filter((r) => !loaders.has(r.cmd) && !['tikzcdset', 'pgfplotsset'].includes(r.cmd))
+      .filter(
+        (r) => !loaders.has(r.cmd) && !['tikzcdset', 'pgfplotsset', 'tdplotsetmaincoords'].includes(r.cmd),
+      )
       .map((r) => r.raw)
       .join('\n');
   const settings = used.filter(
     (r) =>
       (r.cmd !== 'pgfplotsset' || figurePackageUse.pgfplots.test(code)) &&
-      (r.cmd !== 'tikzcdset' || figurePackageUse['tikz-cd'].test(code)),
+      (r.cmd !== 'tikzcdset' || figurePackageUse['tikz-cd'].test(code)) &&
+      (r.cmd !== 'tdplotsetmaincoords' || figurePackageUse['tikz-3dplot'].test(code)),
   );
   const probe =
     source +
@@ -311,7 +323,7 @@ function dependencies(text, assets, dirs) {
   return used;
 }
 
-function ranges(body) {
+function ranges(body, prefix) {
   const mask = maskTex(body),
     ranges = [];
   for (const [index, p] of editablePictures(body).entries()) {
@@ -320,8 +332,16 @@ function ranges(body) {
       ? p.end + (p.inline === 'braced' ? 1 : 0)
       : p.end + (/^\\end\s*\{tikzpicture\}/.exec(mask.slice(p.end))?.[0].length || 0);
     const code = body.slice(p.start, end);
-    if (code.includes(surfaceMarker) && readSurface(code)) {
-      ranges.push({ start: p.start, end, pictureIndex: index, source: code, kind: 'surface' });
+    const usesExternalCamera = code.includes('tdplot_main_coords') && !code.includes('% !tikz-studio-');
+    const scene = readScenePicture(code, usesExternalCamera ? prefix + body.slice(0, p.start) : '');
+    if (scene) {
+      ranges.push({
+        start: p.start,
+        end,
+        pictureIndex: index,
+        source: usesExternalCamera ? sceneTeX(scene).trimEnd() : code,
+        kind: code.includes(surfaceMarker) ? 'surface' : 'scene3d',
+      });
       continue;
     }
     const plots = axesIn(code);
@@ -334,13 +354,23 @@ function ranges(body) {
       pictureIndex: index,
       scope,
       source: code,
-      kind: plots.length ? 'plot' : scope !== undefined ? 'geometry' : 'compiled',
+      kind: plots.length
+        ? plots.some((a) => !axisIs3D(code, a))
+          ? 'plot'
+          : 'compiled'
+        : scope !== undefined
+          ? 'geometry'
+          : 'compiled',
     });
   }
   for (const r of listDiagrams(body))
     ranges.push({ ...r, source: body.slice(r.start, r.end), kind: 'diagram' });
   for (const r of axesIn(body))
-    ranges.push({ ...r, source: picture(body.slice(r.start, r.end)), kind: 'plot' });
+    ranges.push({
+      ...r,
+      source: picture(body.slice(r.start, r.end)),
+      kind: axisIs3D(body, r) ? 'compiled' : 'plot',
+    });
   // Keep uncommon/native-only figures available through their typeset proof.
   const blocks = /\\begin\s*\{(circuitikz|polaraxis|groupplot)\}/g;
   for (const m of mask.matchAll(blocks)) {
@@ -424,8 +454,8 @@ export function figureCandidates(doc) {
     referenced = new Set();
   const main = parts(source),
     prefixes = declarations(main.preamble, assets);
-  function scan(text, file, records) {
-    const found = ranges(text);
+  function scan(text, file, records, prefix) {
+    const found = ranges(text, prefix);
     const clean = maskTex(text);
     let depth = 0,
       cursor = 0;
@@ -493,11 +523,16 @@ export function figureCandidates(doc) {
         if (visited.has(row.include)) continue;
         visited.add(row.include);
         const child = parts(utf8.decode(assets[row.include]));
-        scan(child.body, row.include, [
-          ...records,
-          ...declarations(text.slice(0, row.start), assets),
-          ...declarations(child.preamble, assets),
-        ]);
+        scan(
+          child.body,
+          row.include,
+          [
+            ...records,
+            ...declarations(text.slice(0, row.start), assets),
+            ...declarations(child.preamble, assets),
+          ],
+          prefix + text.slice(0, row.start) + child.prefix,
+        );
         continue;
       }
       if (/^\\begin\s*\{tikzpicture\}\s*\\end\s*\{tikzpicture\}$/.test(maskTex(row.source).trim())) continue;
@@ -521,7 +556,7 @@ export function figureCandidates(doc) {
     }
   }
   for (const ref of fileReferences(main.preamble, assets)) referenced.add(ref.file);
-  scan(main.body, '', prefixes);
+  scan(main.body, '', prefixes, main.prefix);
   // TeX archives often contain standalone figure sources alongside their paper.
   for (const [file, bytes] of Object.entries(assets)) {
     if (!isTeXInput(file) || referenced.has(file) || visited.has(file)) continue;
@@ -534,7 +569,7 @@ export function figureCandidates(doc) {
       continue;
     const sibling = parts(text);
     visited.add(file);
-    scan(sibling.body, file, [...prefixes, ...declarations(sibling.preamble, assets)]);
+    scan(sibling.body, file, [...prefixes, ...declarations(sibling.preamble, assets)], sibling.prefix);
   }
   return candidates;
 }

@@ -316,7 +316,7 @@ export function openShapePicker({
       { class: 'shape-footer' },
       el('p', { class: 'shape-hint' }, hint),
       onSurfacePlot
-        ? button('Plot a surface…', () => finish('plot-surface'), { class: 'shape-surface-action' })
+        ? button('3D editor…', () => finish('plot-surface'), { class: 'shape-surface-action' })
         : null,
     ),
     status,

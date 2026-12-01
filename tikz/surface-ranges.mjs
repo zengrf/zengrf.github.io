@@ -24,15 +24,15 @@ export function surfaceRanges(source) {
 
 // The ordinal identifies the picture in one version of the document only.
 // Follow exact native source across edits, including past intervening ordinary pictures.
-export function relocateSurface(before, after, index) {
-  const original = surfaceRanges(before);
+export function relocateSurface(before, after, index, getRanges = surfaceRanges) {
+  const original = getRanges(before);
   const active = original.find((range) => range.pictureIndex === index);
   if (!active) return;
   if (before === after) return index;
   const code = before.slice(active.start, active.end);
   const samePicture = (source, range) =>
     range.end - range.start === code.length && source.startsWith(code, range.start);
-  const candidates = surfaceRanges(after).filter((range) => samePicture(after, range));
+  const candidates = getRanges(after).filter((range) => samePicture(after, range));
   if (!candidates.length) return;
   const copies = original.filter((range) => samePicture(before, range)).length;
   if (copies !== candidates.length) return;

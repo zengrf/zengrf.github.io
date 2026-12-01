@@ -141,7 +141,7 @@ for (const sample of studioExamples) {
     assets: {},
   });
   assert.equal(others.length, 0, title);
-  assert.ok(['geometry', 'plot', 'surface', 'diagram'].includes(candidate?.kind), title);
+  assert.ok(['geometry', 'plot', 'surface', 'scene3d', 'diagram'].includes(candidate?.kind), title);
   if (collection === 'Surface plots') assert.equal(candidate.kind, 'surface', title);
 }
 console.log(

@@ -930,30 +930,30 @@ try {
   );
   const neighbor = await currentSource();
   await click('inspector');
-  await buttonByText('#inspector button', 'Surface plot…');
+  await buttonByText('#inspector button', '3D scene…');
   await checkPage(
     'surface insertion preview',
-    "!!document.querySelector('.surface-dialog[open] .surface-board path[data-family]')",
+    "!!document.querySelector('.s3-dialog[open] .s3-board [data-object] path')",
   );
   await setControl('Surface family', 'hyperbolic-paraboloid', 'change');
   await setControl('Z scale c', '1.75', 'change');
   assert.equal(await currentSource(), neighbor);
-  await buttonByText('.surface-dialog button', 'Insert surface');
-  const activeSurface = '.plot-host:not([hidden]) .surface-workspace';
+  await buttonByText('.s3-dialog button', 'Insert scene');
+  const activeSurface = '.plot-host:not([hidden]) .s3';
   await checkPage(
     'inserted surface on its own canvas',
-    `!document.querySelector('.surface-dialog[open]') && !!document.querySelector('${activeSurface} .surface-board path[data-family]')`,
+    `!document.querySelector('.s3-dialog[open]') && !!document.querySelector('${activeSurface} .s3-board [data-object] path')`,
   );
-  const { surfaceRanges } = await import('../tikz/surface-ranges.mjs');
+  const { sceneRanges } = await import('../tikz/scene3d-pictures.mjs');
   const withSurface = await currentSource();
-  const [initialRange] = surfaceRanges(withSurface);
-  assert.equal(initialRange.model.id, 'hyperbolic-paraboloid');
-  assert.equal(initialRange.model.c, 1.75);
+  const [initialRange] = sceneRanges(withSurface);
+  assert.equal(initialRange.model.objects[0].surface.id, 'hyperbolic-paraboloid');
+  assert.equal(initialRange.model.objects[0].surface.c, 1.75);
   assert.ok(withSurface.slice(0, initialRange.start).includes(neighbor.trim()));
   await setControl('Z scale c', '2.25', 'change');
   const afterSurfaceEdit = await currentSource();
-  const [editedRange] = surfaceRanges(afterSurfaceEdit);
-  assert.equal(editedRange.model.c, 2.25);
+  const [editedRange] = sceneRanges(afterSurfaceEdit);
+  assert.equal(editedRange.model.objects[0].surface.c, 2.25);
   assert.equal(afterSurfaceEdit.slice(0, editedRange.start), withSurface.slice(0, initialRange.start));
   assert.equal(afterSurfaceEdit.slice(editedRange.end), withSurface.slice(initialRange.end));
   for (const [action, expectedSource] of [
@@ -972,7 +972,7 @@ try {
   await buttonByText(activeSurface + ' button', 'Done');
   await checkPage(
     'compiled diagram and surface',
-    "!document.querySelector('.surface-workspace') && document.querySelector('.compiled-board').dataset.stale==='false' && !!document.querySelector('.compiled-figure img')",
+    "!document.querySelector('.s3') && document.querySelector('.compiled-board').dataset.stale==='false' && !!document.querySelector('.compiled-figure img')",
   );
   assert.deepEqual(await evaluate('pageErrors'), []);
   console.log(
@@ -1040,6 +1040,43 @@ try {
   assert.deepEqual(await evaluate('pageErrors'), []);
   console.log(
     'PASS two-axis proof navigation, centroid-anchored pinch, fit, source preservation and keyboard-accessible secondary menu',
+  );
+  await evaluate("location.hash='example=frenet-frame-of-a-helix'");
+  await checkPage(
+    'editable helix example',
+    "document.querySelector('#document-title').value==='Frenet frame of a helix' && !!document.querySelector('.s3-board [data-object]')",
+  );
+  await buttonByText('.s3-tabs button', 'Scene');
+  await buttonByText('.s3-panel button', 'Download PGFPlots .tex');
+  const pgfPath = path.join(downloads, '3d-scene-pgfplots.tex');
+  await waitFor('3D PGFPlots download', () => existsSync(pgfPath));
+  const pgfFile = await readFile(pgfPath, 'utf8');
+  assert.match(pgfFile, /\\begin\{axis\}/);
+  assert.equal(sceneRanges(pgfFile)[0].model.objects.length, 8);
+  const currentDOM = await page('DOM.getDocument');
+  const upload = await page('DOM.querySelector', { nodeId: currentDOM.root.nodeId, selector: '#file-input' });
+  await page('DOM.setFileInputFiles', { nodeId: upload.nodeId, files: [pgfPath] });
+  await checkPage(
+    'PGFPlots round trip opens native scene controls',
+    "document.querySelector('#source').value.includes('!tikz-studio-scene3d-pgf ') && !!document.querySelector('.s3-panel [aria-label=\"t max\"]')",
+  );
+  const openedPGF = await currentSource();
+  await setControl('t max', '4.25', 'change');
+  const updatedPGF = await currentSource(),
+    [exportedRange] = sceneRanges(updatedPGF);
+  assert.ok(exportedRange.pgfPlots);
+  assert.equal(exportedRange.model.objects[0].tmax, 4.25);
+  assert.equal(updatedPGF.slice(0, exportedRange.start), openedPGF.slice(0, sceneRanges(openedPGF)[0].start));
+  await click('undo');
+  assert.equal(await currentSource(), openedPGF);
+  await buttonByText('.s3-bar button', 'Done');
+  await checkPage(
+    'browser TeX proof of exported PGFPlots scene',
+    "!document.querySelector('.s3-board') && document.querySelector('.compiled-board').dataset.stale==='false' && !!document.querySelector('.compiled-figure img')",
+  );
+  assert.deepEqual(await evaluate('pageErrors'), []);
+  console.log(
+    'PASS downloadable 3D PGFPlots, visual re-import, editing in original format, undo and freshly typeset proof',
   );
 } catch (error) {
   if (evaluate) {
