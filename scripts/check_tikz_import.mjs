@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   appendDiagram,
+  insertedDiagram,
   includeContext,
   pastedTeX,
   prepareTeX,
@@ -8,6 +9,7 @@ import {
   withPlotPackage,
 } from '../tikz/tex-import.mjs';
 import { parseTikz, updateTikz, standalone } from '../tikz/source.mjs';
+import { listDiagrams, readDiagram } from '../tikz/diagram-model.mjs';
 import { projectZip, readProject } from '../tikz/documents.mjs';
 import { zipSync, strToU8 } from '../tikz/lib/fflate.mjs';
 const raw = String.raw;
@@ -94,6 +96,47 @@ assert.equal(appendDiagram('', cd), cd);
 assert.equal(appendDiagram(first, cd), first + '\n' + cd);
 assert.equal(appendDiagram(cd, cd), cd + '\n' + cd);
 assert.throws(() => appendDiagram(raw`\documentclass{article}\begin{document}unfinished`, cd), /document/);
+const preamble = raw`\documentclass{article}
+\newcommand{\templateStart}{\begin{document}}
+\newcommand{\templateStyle}{\usepackage{tikz-cd}}
+`;
+const trailing = raw`\end{document}
+Other versions kept below the real document end:
+\begin{tikzcd} Z \end{tikzcd}
+\end{document}`;
+const paper =
+  preamble +
+  raw`\begin{document}
+\[X^2 + Y^2\]
+` +
+  trailing;
+const placed = insertedDiagram(paper, cd);
+assert.equal(
+  placed.source,
+  preamble + '\\usepackage{tikz-cd}\n' + '\\begin{document}\n\\[X^2 + Y^2\\]\n\n' + cd + '\n' + trailing,
+);
+const regions = listDiagrams(placed.source);
+assert.equal(regions.length, 2);
+const index = regions.findIndex((region) => region.start === placed.start);
+assert.equal(index, 0);
+assert.equal(readDiagram(placed.source, index).arrows.length, 1);
+assert.equal(placed.source.slice(placed.start, placed.start + cd.length), cd);
+const styleInput = raw`\documentclass{article}
+\input{preamble}
+\begin{document}\input{pic}\end{document}`;
+const projectInputs = {
+  'preamble.tex': strToU8(raw`\usepackage{tikz}\usetikzlibrary{cd}`),
+  'pic.tex': strToU8(first),
+};
+assert.equal(
+  appendDiagram(styleInput, cd, projectInputs),
+  styleInput.replace('\\end{document}', '\n' + cd + '\n\\end{document}'),
+);
+for (const original of ['', cd, first, raw`\[x^2+y^2=1\]`, raw`\draw (0,0)--(1,1);`]) {
+  const target = insertedDiagram(original, '% note for this diagram\n' + cd);
+  assert.equal(target.source.slice(target.start, target.start + cd.length), cd);
+  assert.ok(listDiagrams(target.source).some((r) => r.start === target.start));
+}
 const files = { 'project/main.tex': source, 'project/figure.tex': first, 'project/data/xy.csv': 'x,y\n0,1' };
 const doc = readProject(
   zipSync(Object.fromEntries(Object.entries(files).map(([name, txt]) => [name, strToU8(txt)]))),

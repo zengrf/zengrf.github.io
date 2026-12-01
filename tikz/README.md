@@ -45,6 +45,8 @@ Use **File → Paste TeX**, open a source file, or open a ZIP with its main docu
 
 ## Drawing commutative diagrams
 
+Choose **Inspector → Insert → Commutative diagram** to add a new diagram to the current document. It opens on the visual grid with the Object tool selected. Click a cell to place the first object. **Edit diagram** reopens an existing diagram. The [direct insert link](https://zengrf.github.io/tikz/diagram/) also opens the full editor.
+
 Choose **Diagram** to start on an empty grid. Click a cell with the Object tool and type its LaTeX label. With the Arrow tool, drag or tap from a source to a target. Ending on an empty cell creates the target. An existing arrow can serve as either endpoint of another arrow. Try this with the two functors in the [natural transformation example](https://zengrf.github.io/tikz/#example=natural-transformation).
 
 Double-click a label to edit it in place. Move an object to reroute its incident arrows. Selecting an arrow exposes handles for reconnecting its ends and changing its bend. **Properties** controls the head, tail, shaft, color and label placement. Shift-select three corners of a rectangle and choose **Actions → Complete square** to add its fourth object and missing sides. Select all four to mark a pullback or pushout. The diagram menu lets you take the opposite diagram, adjust spacing, or add a separate diagram to the document.

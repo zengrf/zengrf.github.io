@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Open diagram · TikZ Studio</title>
+  <style>
+    :root { color-scheme: light; background: #f6f2e8; color: #30251b; font: 1rem/1.55 system-ui, sans-serif; }
+    body { max-width: 27rem; margin: 18vh auto; padding: 1.25rem; }
+    a { color: #793d28; }
+  </style>
+</head>
+<body>
+  <p id="status" role="status">Opening the diagram canvas…</p>
+  <a href="../#insert-diagram" id="open">Open TikZ Studio</a>
+  <script>
+    (async () => {
+      const link = document.querySelector('#open');
+      const editor = new URL(link.href);
+      const service = navigator.serviceWorker;
+      function supportsCanvas(worker) {
+        if (!worker) return Promise.resolve(false);
+        return new Promise(resolve => {
+          const channel = new MessageChannel();
+          const finish = value => {
+            clearTimeout(timer);
+            channel.port1.close();
+            resolve(value);
+          };
+          const timer = setTimeout(() => finish(false), 900);
+          channel.port1.onmessage = event => finish(event.data === true);
+          try { worker.postMessage('visual-diagram-route', [channel.port2]); }
+          catch { finish(false); }
+        });
+      }
+      function activated(worker) {
+        return new Promise(resolve => {
+          const finish = () => {
+            clearTimeout(timer);
+            worker.removeEventListener('statechange', changed);
+            resolve();
+          };
+          const changed = () => {
+            if (worker.state === 'activated' || worker.state === 'redundant') finish();
+          };
+          const timer = setTimeout(finish, 90000);
+          worker.addEventListener('statechange', changed);
+          changed();
+        });
+      }
+      try {
+        const registration = service && await service.getRegistration(editor.href);
+        if (registration?.active && !await supportsCanvas(registration.active)) {
+          document.querySelector('#status').textContent = 'Updating TikZ Studio to open the visual canvas…';
+          await registration.update();
+          const candidate = registration.installing || registration.waiting || registration.active;
+          if (candidate) await activated(candidate);
+          if (!await supportsCanvas(registration.active)) throw new Error();
+        }
+        location.replace(editor.href);
+      } catch {
+        document.querySelector('#status').textContent = 'Reconnect to load the visual diagram editor.';
+        link.textContent = 'Try again';
+        link.href = location.href;
+      }
+    })();
+  </script>
+</body>
+</html>

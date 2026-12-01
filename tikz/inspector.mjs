@@ -189,7 +189,7 @@ export function drawInspector(root, doc, ids, api) {
       section(
         'Insert',
         actions([
-          ['Commutative diagram', 'diagram'],
+          ['Commutative diagram', 'insert-diagram'],
           ['Plot', 'plot'],
         ]),
       ),

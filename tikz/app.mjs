@@ -7,7 +7,7 @@ import {
   includeContext,
   preambleEnd,
   maskTex,
-  appendDiagram,
+  insertedDiagram,
   portableTeX,
 } from './tex-import.mjs';
 import {
@@ -253,15 +253,33 @@ function diagramPreamble() {
     .filter(Boolean)
     .join('\n');
 }
-async function openDiagram(index = 0) {
-  if (visualSession?.kind === 'diagram' && visualSession.index === index) return;
-  closeVisual();
-  const ranges = diagramRanges(activeSource());
-  if (!ranges.length) {
-    if (doc.editFile) selectSourceFile('');
-    if (!diagramRanges(activeSource()).length)
-      changeSource(appendDiagram(activeSource(), emptyDiagram, doc.assets));
+async function insertDiagram() {
+  // The new environment belongs at document level, including when the
+  // inspector was opened on an included file or inside a math environment.
+  const inserted = insertedDiagram(doc.source, emptyDiagram, doc.assets);
+  const index = diagramRanges(inserted.source).findIndex((range) => range.start === inserted.start);
+  if (index < 0) throw new Error('Could not locate the inserted diagram in this document.');
+  checkpoint();
+  if (doc.editFile) selectSourceFile('');
+  changeSource(inserted.source, { record: false });
+  await openDiagram(index);
+}
+async function openDiagram(index = 0, revealCanvas = true) {
+  if (!diagramRanges(activeSource()).length) {
+    if (doc.editFile && diagramRanges(doc.source).length) selectSourceFile('');
+    else return insertDiagram();
   }
+  if (revealCanvas) {
+    setPanels('source', false);
+    setPanels('preview', false);
+    setPanels('inspector', false);
+    cancelPreview();
+  }
+  if (visualSession?.kind === 'diagram' && visualSession.index === index) {
+    visualHost.querySelector('.dw-board')?.focus({ preventScroll: true });
+    return;
+  }
+  closeVisual();
   const owner = doc,
     ticket = ++visualTicket;
   const { mountDiagramWorkspace } = await import('./diagram-workspace.mjs');
@@ -286,19 +304,8 @@ async function openDiagram(index = 0) {
     },
     {
       ...options(),
-      onSelectDiagram: (which) => openDiagram(which).catch((error) => info(error.message)),
-      onAddDiagram: async () => {
-        try {
-          // A separate diagram belongs in the main document, outside any input's
-          // enclosing matrix, math environment, or TikZ scope.
-          if (doc.editFile) selectSourceFile('');
-          const updated = appendDiagram(activeSource(), emptyDiagram, doc.assets);
-          changeSource(updated);
-          await openDiagram(diagramRanges(updated).length - 1);
-        } catch (error) {
-          info(error.message);
-        }
-      },
+      onSelectDiagram: (which) => openDiagram(which, false).catch((error) => info(error.message)),
+      onAddDiagram: () => action('insert-diagram'),
       onShare: async () => {
         try {
           const span = diagramRanges(activeSource())[index];
@@ -379,6 +386,7 @@ function reservedNodeNames() {
 function snapState() {
   return {
     source: doc.source,
+    diagramIndex: visualSession?.kind === 'diagram' ? visualSession.index : undefined,
     editFile: doc.editFile || '',
     fileViews: structuredClone(doc.fileViews || {}),
     assets: { ...doc.assets },
@@ -653,6 +661,13 @@ function history(back) {
   reflect();
   requestSave();
   schedulePreview();
+  if (
+    state.diagramIndex !== undefined &&
+    state.diagramIndex !== visualSession?.index &&
+    diagramRanges(activeSource())[state.diagramIndex]
+  ) {
+    openDiagram(state.diagramIndex).catch((error) => info(error.message));
+  }
   info(back ? 'Undone' : 'Redone');
 }
 function focusLine(n, file) {
@@ -1618,6 +1633,9 @@ async function action(command, options = {}) {
       case 'diagram':
         await openDiagram();
         break;
+      case 'insert-diagram':
+        await insertDiagram();
+        break;
       case 'keys':
         modal(
           'Keyboard shortcuts',
@@ -1879,7 +1897,7 @@ async function initialize() {
   }
   await showDocument(route || restored || newDocument(), !!route || !restored, true);
   if (route) clearRoute();
-  openReferenceRoute();
+  await openToolRoute();
   if (routeError) info(routeError);
   canvas.setSnap(snap);
   uiPressed('snap', snap);
@@ -1894,15 +1912,18 @@ function linkedDocument() {
 function clearRoute() {
   window.history.replaceState(null, '', location.pathname + location.search);
 }
-function openReferenceRoute() {
-  if (location.hash !== '#shorthands') return false;
-  openShorthandReference();
+async function openToolRoute() {
+  const command = { '#shorthands': 'shorthands', '#insert-diagram': 'insert-diagram' }[location.hash];
+  if (!command) return false;
+  // Consume one user action. Refreshing or navigating back must not insert again.
   clearRoute();
+  await action(command);
   return true;
 }
 window.addEventListener('hashchange', async () => {
   try {
-    if (openReferenceRoute()) return;
+    await startup;
+    if (await openToolRoute()) return;
     const next = linkedDocument();
     if (next) {
       await showDocument(next);

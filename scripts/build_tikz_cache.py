@@ -28,7 +28,7 @@ def build():
     materials = ROOT / 'assets/img/materials'
     textures = ['cedar-h', 'cedar-v', 'washi-fiber', 'asanoha-kumiko',
                 'gilt-flower', 'urushi-black', 'urushi-vermilion-v']
-    core = [APP / name for name in ['index.html', 'offline.js']]
+    core = [APP / name for name in ['index.html', 'diagram/index.html', 'offline.js']]
     core.extend(APP.glob('*.css'))
     core.extend(path for path in APP.glob('*.mjs') if not path.name.startswith('compiler'))
     core.extend((APP / 'lib').glob('*.mjs'))

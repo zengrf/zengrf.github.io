@@ -38,6 +38,29 @@
   }
   warm();
   window.addEventListener('online', warm);
+  let lastUpdateCheck = Date.now();
+  function checkForUpdate() {
+    if (document.hidden || Date.now() - lastUpdateCheck < 60_000) return;
+    lastUpdateCheck = Date.now();
+    connect().then(registration => registration?.update()).catch(() => {});
+  }
+  document.addEventListener('visibilitychange', checkForUpdate);
+  window.addEventListener('online', checkForUpdate);
+  let controller = navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    const previous = controller;
+    controller = navigator.serviceWorker.controller;
+    if (!previous || !controller || document.getElementById('open-updated-studio')) return;
+    // An open dialog or an uncommitted drag may still be in progress. A fresh
+    // tab can use the new code without disturbing the current editing session.
+    const link = document.createElement('a');
+    link.id = 'open-updated-studio';
+    link.href = './';
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = 'Open updated editor';
+    document.querySelector('.save-status')?.append(link);
+  });
   window.tikzOffline = {
     compilerUsed() {
       // The worker shares in-flight warmups and can retry a failed download

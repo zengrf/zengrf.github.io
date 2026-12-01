@@ -226,18 +226,56 @@ function mathPackageLines(body, preamble, assets) {
 
 // A copied fragment belongs in the body of the recipient's paper. A complete
 // document can carry any missing standard math packages in its own preamble.
+function documentLayout(text) {
+  const tokens =
+    /\\(begin|end)\s*\{([\w*-]+)\}|\\(usepackage|RequirePackage|usetikzlibrary)\s*(?:\[[^\]]*\]\s*)?\{([^{}]+)\}|\\[A-Za-z@]+|\\[\s\S]|[{}]/g;
+  let depth = 0,
+    begin,
+    end,
+    hasClass = false,
+    loadsDiagram = false;
+  let match;
+  while ((match = tokens.exec(text))) {
+    const [token, action, environment, loader, argumentsList] = match;
+    if (token === '{') depth++;
+    else if (token === '}') depth = Math.max(0, depth - 1);
+    else if (!depth) {
+      if (action === 'begin' && /^(?:filecontents|Verbatim)\*?$/.test(environment)) {
+        const terminator = '\\end{' + environment + '}';
+        const close = text.indexOf(terminator, tokens.lastIndex);
+        tokens.lastIndex = close < 0 ? text.length : close + terminator.length;
+      } else if (environment === 'document') {
+        if (action === 'begin' && begin === undefined) begin = match.index;
+        else if (action === 'end' && begin !== undefined) {
+          end = match.index;
+          break;
+        }
+      } else if (begin === undefined) {
+        if (token === '\\documentclass') hasClass = true;
+        if (loader) {
+          const names = argumentsList.split(',').map((name) => name.trim());
+          loadsDiagram ||=
+            loader === 'usetikzlibrary'
+              ? names.includes('cd')
+              : names.some((name) => name === 'tikz-cd' || name === 'quiver');
+        }
+      }
+    }
+  }
+  return { begin, end, hasClass, loadsDiagram };
+}
 function fullMathDocument(source, clean, assets) {
-  const begin = /\\begin\s*\{document\}/.exec(clean);
-  if (!begin) return { document: source, lineMap: null };
-  const body = clean.slice(begin.index);
+  const { begin } = documentLayout(clean);
+  if (begin === undefined) return { document: source, lineMap: null };
+  const body = clean.slice(begin);
   const probe = [body, ...projectInputs(body, assets).values()].join('\n');
-  const additions = mathPackageLines(probe, clean.slice(0, begin.index), assets);
+  const additions = mathPackageLines(probe, clean.slice(0, begin), assets);
   if (!additions.length) return { document: source, lineMap: null };
-  const before = source.slice(0, begin.index);
+  const before = source.slice(0, begin);
   const oldLine = before.split('\n').length;
   const padding = before && !before.endsWith('\n') ? '\n' : '';
   const insertion = padding + additions.join('\n') + '\n';
-  const document = before + insertion + source.slice(begin.index);
+  const document = before + insertion + source.slice(begin);
   const extra = insertion.split('\n').length - 1;
   const lineMap = document.split('\n').map((_, i) => {
     if (i < oldLine - 1) return i + 1;
@@ -356,35 +394,39 @@ export function prepareTeX(source, assets = {}) {
   return { document: parts.join('\n') + '\n', lineMap };
 }
 
-export function appendDiagram(source, diagram, assets = {}) {
-  const mask = maskStructure(source),
-    body = mask.slice(preambleEnd(mask));
+export function insertedDiagram(source, diagram, assets = {}) {
+  const mask = maskStructure(source);
+  const layout = documentLayout(mask);
+  const localStart = maskStructure(diagram).search(/\\begin\s*\{tikzcd\}/);
+  if (localStart < 0) throw new Error('The new diagram needs a tikzcd environment.');
+  const insert = (before, after = '') => ({
+    source: before + diagram + after,
+    start: before.length + localStart,
+  });
   if (!source.trim() || /^\\begin\s*\{tikzpicture\}\s*\\end\s*\{tikzpicture\}\s*$/.test(source.trim()))
-    return diagram;
+    return insert('');
   if (
-    !/\\documentclass\b|\\begin\s*\{document\}/.test(mask) &&
-    /^\\begin\s*\{(?:tikzpicture|tikzcd|circuitikz)\}/.test(body)
+    !layout.hasClass &&
+    layout.begin === undefined &&
+    /^\\begin\s*\{(?:tikzpicture|tikzcd|circuitikz)\}/.test(mask.slice(preambleEnd(mask)))
   )
-    return source + '\n' + diagram;
-  const full = /\\documentclass\b/.test(mask) ? source : prepareTeX(source, assets).document;
-  const text = maskStructure(full);
-  const start = /\\begin\s*\{document\}/.exec(text),
-    ends = [...text.matchAll(/\\end\s*\{document\}/g)];
-  if (!start || !ends.length)
+    return insert(source + '\n');
+  const full = layout.hasClass ? source : prepareTeX(source, assets).document;
+  const { begin, end, loadsDiagram } = full === source ? layout : documentLayout(maskStructure(full));
+  if (begin === undefined || end === undefined)
     throw new Error('Finish the document environment before adding another diagram.');
-  const at = ends.at(-1).index;
-  const preamble = text.slice(0, start.index);
+  const preamble = full.slice(0, begin);
   const loaded =
-    /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?\{[^}]*\b(?:tikz-cd|quiver)\b[^}]*\}|\\usetikzlibrary\s*\{[^}]*\bcd\b/.test(
-      preamble,
+    loadsDiagram ||
+    [...projectInputs(maskStructure(preamble), assets).values()].some(
+      (text) => documentLayout(maskStructure(text)).loadsDiagram,
     );
-  return (
-    full.slice(0, start.index) +
-    (loaded ? '' : '\\usepackage{tikz-cd}\n') +
-    full.slice(start.index, at) +
-    '\n' +
-    diagram +
-    '\n' +
-    full.slice(at)
+  return insert(
+    preamble + (loaded ? '' : '\\usepackage{tikz-cd}\n') + full.slice(begin, end) + '\n',
+    '\n' + full.slice(end),
   );
+}
+
+export function appendDiagram(source, diagram, assets = {}) {
+  return insertedDiagram(source, diagram, assets).source;
 }

@@ -177,10 +177,11 @@ try {
   const click = (action) =>
     evaluate('document.querySelector(' + JSON.stringify('[data-action="' + action + '"]') + ').click()');
   const download = async (action, extension) => {
+    const existing = new Set(await readdir(downloads));
     await click('file');
     await click(action);
     const name = await waitFor(extension + ' download', async () =>
-      (await readdir(downloads)).find((name) => name.endsWith(extension)),
+      (await readdir(downloads)).find((name) => name.endsWith(extension) && !existing.has(name)),
     );
     return path.join(downloads, name);
   };
@@ -519,6 +520,138 @@ try {
   assert.deepEqual(await evaluate('pageErrors'), []);
   console.log(
     'PASS visual Quiver import, math shorthands, undo, native TeX download, typeset proof and searchable reference',
+  );
+  await evaluate("document.querySelector('dialog[open]').close()");
+
+  const pointer = (type, point) =>
+    page('Input.dispatchMouseEvent', {
+      type,
+      ...point,
+      button: 'left',
+      clickCount: 1,
+      buttons: type === 'mouseReleased' ? 0 : 1,
+    });
+  async function pointAt(selector) {
+    return evaluate(
+      `(() => {
+      const target = document.querySelector(` +
+        JSON.stringify(selector) +
+        `);
+      target.scrollIntoView({ block: 'nearest' });
+      const rect = target.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    })()`,
+    );
+  }
+  async function press(point) {
+    await pointer('mousePressed', point);
+    await pointer('mouseReleased', point);
+  }
+  async function inspectorInsert() {
+    await click('inspector');
+    // Exercise the actual Insert panel button; a similarly named tool in the rail
+    // opens the existing diagram and cannot exercise insertion into a paper.
+    const button = await evaluate(`(() => {
+      const section = [...document.querySelectorAll('#inspector section')].find(s => s.querySelector('h3')?.textContent === 'Insert');
+      const target = [...section.querySelectorAll('button')].find(b => b.textContent === 'Commutative diagram');
+      target.scrollIntoView({ block: 'nearest' });
+      const rect = target.getBoundingClientRect();
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      if (!target.contains(document.elementFromPoint(x, y))) throw new Error('Insert button is covered');
+      return {x, y};
+    })()`);
+    await press(button);
+    await checkPage(
+      'full interactive diagram canvas',
+      `(() => {
+      const board = document.querySelector('.dw-board');
+      if (!board || board.dataset.mode !== 'object' || !board.getAttribute('viewBox')) return false;
+      const r = board.getBoundingClientRect();
+      return r.width > 200 && r.height > 200
+        && board.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        && ['select', 'object', 'arrow', 'pan'].every(m => document.querySelector('.dw-modes [data-mode=' + m + ']'))
+        && document.querySelector('.compiled-board').hidden;
+    })()`,
+    );
+  }
+  await click('file');
+  await click('new');
+  await checkPage('blank drawing before insertion', "!document.querySelector('#empty-state').hidden");
+  const blank = await currentSource();
+  await inspectorInsert();
+  const emptyInsertion = await currentSource();
+  await press(await pointAt('.dw-board'));
+  await checkPage('inline visual object entry', "!!document.querySelector('.dw-label-editor input')");
+  await page('Input.insertText', { text: 'X_0' });
+  await page('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Enter',
+    text: '\r',
+    windowsVirtualKeyCode: 13,
+  });
+  await page('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', windowsVirtualKeyCode: 13 });
+  await checkPage(
+    'newly placed object',
+    "!!document.querySelector('.dg-node') && document.querySelector('#source').value.includes('X_0')",
+  );
+  const oneObject = await currentSource();
+  await buttonByText('.dw-modes button', 'Arrow');
+  const start = await pointAt('.dg-node');
+  const end = { x: start.x + 135, y: start.y };
+  await pointer('mousePressed', start);
+  await pointer('mouseMoved', end);
+  await pointer('mouseReleased', end);
+  await checkPage(
+    'drawn arrow with a new target',
+    "document.querySelectorAll('.dg-node').length===2 && !!document.querySelector('.dg-arrow')",
+  );
+  const connected = await currentSource();
+  assert.match(connected, /\\arrow\[/);
+  const diagramTeX = await readFile(await download('export-tex', '.tex'), 'utf8');
+  assert.ok(diagramTeX.includes(connected.trim()) && diagramTeX.includes('\\usepackage{tikz-cd}'));
+  for (const before of [oneObject, emptyInsertion, blank]) {
+    await click('undo');
+    assert.equal(await currentSource(), before);
+  }
+
+  const firstFigure = String.raw`\begin{tikzpicture}\draw (0,0) circle (1);\end{tikzpicture}`;
+  const firstDiagram = String.raw`\begin{tikzcd}A \arrow[r,"f"] & B\end{tikzcd}`;
+  const paper = [
+    String.raw`\documentclass{article}\usepackage{tikz-cd}\begin{document}`,
+    firstFigure,
+    firstDiagram,
+    String.raw`\end{document}`,
+  ].join('\n');
+  await evaluate('(' + pasteTeX.toString() + ')(' + JSON.stringify(paper) + ')');
+  await checkPage(
+    'existing diagram and figure loaded',
+    "document.querySelector('#source').value===" + JSON.stringify(paper),
+  );
+  await page('Emulation.setDeviceMetricsOverride', {
+    width: 375,
+    height: 720,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await click('source');
+  await inspectorInsert();
+  assert.equal(
+    await evaluate(
+      'document.querySelector(\'.dw select[aria-label="Active commutative diagram"]\').selectedIndex',
+    ),
+    1,
+  );
+  assert.equal(await evaluate("document.querySelectorAll('.dw-board .dg-node').length"), 0);
+  const inserted = await currentSource();
+  assert.ok(inserted.includes(firstFigure + '\n' + firstDiagram));
+  await click('undo');
+  assert.equal(await currentSource(), paper);
+  await click('redo');
+  assert.equal(await currentSource(), inserted);
+  await page('Emulation.clearDeviceMetricsOverride');
+  assert.deepEqual(await evaluate('pageErrors'), []);
+  console.log(
+    'PASS Inspector Insert → Commutative diagram, pointer drawing and native edits, mobile canvas, existing source and undo/redo',
   );
 } catch (error) {
   if (evaluate) {
